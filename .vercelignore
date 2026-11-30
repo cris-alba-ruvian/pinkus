@@ -1,0 +1,5 @@
+.agents
+.claude
+supabase
+*.backup-*.html
+skills-lock.json

@@ -1,0 +1,23 @@
+# Lokale Verknüpfung mit Vercel (enthält Projekt- und Team-IDs)
+.vercel/
+
+# Lokale Werkzeuge und Skills des Coding-Agenten
+.claude/
+.agents/
+skills-lock.json
+
+# Alte Sicherungskopien (liegen weiter im Ordner, gehören nicht ins Repository)
+*.backup-*.html
+
+# Betriebssystem / Editor
+Thumbs.db
+desktop.ini
+.DS_Store
+*.tmp
+~$*
+
+# Niemals einchecken: Schlüssel, Passwörter, lokale Umgebungen
+.env
+.env.*
+*.pem
+*.key
