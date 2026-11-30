@@ -194,6 +194,93 @@ begin
                             'more', jsonb_array_length(v_events) = v_limit);
 end $$;
 
+-- ---------- Personal und PINs ----------
+-- PINs werden nur als PBKDF2-SHA256-Hash (Salt, 100 000 Runden) gespeichert. Die gekoppelten Tablets
+-- holen sich die Hashes mit ihrem Geräte-Token und prüfen die PIN lokal. So klappt die Anmeldung
+-- auch ohne WLAN, und eine PIN-Änderung auf dem Server gilt beim nächsten Abgleich auf allen Tablets.
+create table if not exists pinkus.staff (
+  name       text primary key check (length(btrim(name)) between 1 and 40),
+  pin_salt   bytea not null,
+  pin_hash   bytea not null,
+  iterations integer not null check (iterations >= 10000),
+  active     boolean not null default true,
+  updated_at timestamptz not null default now()
+);
+
+-- PBKDF2-HMAC-SHA256 nach RFC 8018 (ein Block, 32 Byte), identisch zu WebCrypto im Browser
+create or replace function pinkus.pbkdf2_sha256(p_pw text, p_salt bytea, p_iter integer) returns bytea
+language plpgsql immutable strict set search_path = '' as $$
+declare
+  k   bytea := convert_to(p_pw, 'UTF8');
+  u   bytea;
+  t   bit(256);
+  out bytea := '\x0000000000000000000000000000000000000000000000000000000000000000'::bytea;
+begin
+  u := extensions.hmac(p_salt || '\x00000001'::bytea, k, 'sha256');
+  t := ('x' || encode(u, 'hex'))::bit(256);
+  for i in 2..p_iter loop
+    u := extensions.hmac(u, k, 'sha256');
+    t := t # ('x' || encode(u, 'hex'))::bit(256);
+  end loop;
+  for i in 0..31 loop
+    out := set_byte(out, i, substring(t from i * 8 + 1 for 8)::integer);
+  end loop;
+  return out;
+end $$;
+
+-- Person anlegen oder PIN ändern (im SQL Editor): select pinkus.staff_set('Alex', '482915');
+create or replace function pinkus.staff_set(p_name text, p_pin text) returns text
+language plpgsql set search_path = '' as $$
+declare
+  v_name text := btrim(coalesce(p_name, ''));
+  v_salt bytea := extensions.gen_random_bytes(16);
+  v_iter integer := 100000;
+begin
+  if length(v_name) not between 1 and 40 then
+    raise exception 'Der Name braucht 1 bis 40 Zeichen';
+  end if;
+  if coalesce(p_pin, '') !~ '^[0-9]{4,8}$' then
+    raise exception 'Die PIN braucht 4 bis 8 Ziffern';
+  end if;
+  if p_pin ~ '^([0-9])\1+$' or p_pin in ('1234', '12345', '123456', '1234567', '12345678', '4321', '0123', '9876', '2580') then
+    raise exception 'Diese PIN ist zu leicht zu erraten';
+  end if;
+  insert into pinkus.staff (name, pin_salt, pin_hash, iterations, active, updated_at)
+  values (v_name, v_salt, pinkus.pbkdf2_sha256(p_pin, v_salt, v_iter), v_iter, true, now())
+  on conflict (name) do update
+    set pin_salt = excluded.pin_salt, pin_hash = excluded.pin_hash, iterations = excluded.iterations,
+        active = true, updated_at = now();
+  return 'PIN für ' || v_name || ' gespeichert';
+end $$;
+
+-- Person sperren (z. B. nach Ausscheiden): select pinkus.staff_disable('Alex');
+-- Verkäufe dieser Person bleiben unverändert erhalten.
+create or replace function pinkus.staff_disable(p_name text) returns text
+language plpgsql set search_path = '' as $$
+begin
+  update pinkus.staff set active = false, updated_at = now() where name = btrim(p_name);
+  if not found then
+    raise exception 'Keine Person mit dem Namen %', p_name;
+  end if;
+  return btrim(p_name) || ' gesperrt';
+end $$;
+
+-- Für gekoppelte Tablets: aktive Personen mit PIN-Hashes (nie die PINs selbst)
+create or replace function public.pinkus_staff(p_token text)
+returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  d pinkus.devices;
+begin
+  d := pinkus.device_for(p_token);
+  return jsonb_build_object(
+    'staff', coalesce((select jsonb_agg(jsonb_build_object('name', name, 'salt', encode(pin_salt, 'hex'),
+                                                           'hash', encode(pin_hash, 'hex'), 'iter', iterations)
+                                        order by name)
+                         from pinkus.staff where active), '[]'::jsonb),
+    'version', (select coalesce(extract(epoch from max(updated_at)), 0)::text || ':' || count(*) from pinkus.staff));
+end $$;
+
 -- ---------- Prüfansicht ----------
 -- Doppelt vergebene Belegnummern (darf nie vorkommen). Im SQL Editor: select * from pinkus.receipt_number_conflicts;
 -- Bewusst keine Sperre per Unique-Index: ein gedruckter Beleg muss gespeichert werden, ein Konflikt wird geprüft.
@@ -210,13 +297,19 @@ revoke execute on all functions in schema pinkus from public;
 revoke execute on function public.pinkus_pair(text, text, text) from public;
 revoke execute on function public.pinkus_push(text, jsonb) from public;
 revoke execute on function public.pinkus_pull(text, bigint, integer) from public;
+revoke execute on function public.pinkus_staff(text) from public;
 grant execute on function public.pinkus_pair(text, text, text) to anon, authenticated;
 grant execute on function public.pinkus_push(text, jsonb) to anon, authenticated;
 grant execute on function public.pinkus_pull(text, bigint, integer) to anon, authenticated;
+grant execute on function public.pinkus_staff(text) to anon, authenticated;
 
 -- =====================================================================
 -- Nach dem Ausführen einmalig den Kopplungscode setzen (mind. 8 Zeichen):
 --   select pinkus.set_pairing_code('hier-einen-langen-code');
+-- Personal anlegen bzw. PIN ändern (4–8 Ziffern), Person sperren:
+--   select pinkus.staff_set('Alex', '482915');
+--   select pinkus.staff_disable('Alex');
+--   select name, active, updated_at from pinkus.staff order by name;
 -- Ein Tablet sperren:
 --   update pinkus.devices set active = false where name = 'Kerle-iPad';
 -- =====================================================================

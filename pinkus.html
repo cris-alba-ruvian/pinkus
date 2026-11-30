@@ -474,6 +474,12 @@ small,.t-sub,.eyebrow,.tag,.pill,.badge,.fine,.legend{letter-spacing:.01em}
 .dots{display:flex;gap:16px}
 .dots i{width:16px;height:16px;border-radius:50%;box-shadow:inset 0 0 0 2px var(--muted)}
 .dots i.f{background:var(--accent);box-shadow:none}
+.dots.err i{box-shadow:inset 0 0 0 2px var(--danger)}
+.dots.err i.f{background:var(--danger)}
+.pin-msg{min-height:22px;margin:-10px 0 -6px;color:var(--danger);font-weight:600;font-size:15px}
+.keypad button.ok{background:var(--accent);color:var(--on-accent);font-size:20px;font-weight:700}
+.keypad button:disabled{opacity:.35}
+.lock code{font-family:var(--f-mono);font-size:.92em;background:var(--raise);padding:1px 6px;border-radius:6px}
 .lock .keypad{width:min(320px,100%)}
 .hint{color:var(--faint);font-size:14px;max-width:46ch;margin:0}
 
@@ -997,6 +1003,7 @@ async function syncNow(){
       saveSync();
       if(!res.more) break;
     }
+    try { await refreshStaff(); } catch(e){ console.warn('Pinkus: Personal nicht abgerufen', e.message); }
     SYNC.state = 'live'; SYNC.fails = 0; SYNC.last = Date.now(); SYNC.error = '';
   } catch(err){
     SYNC.fails++;
@@ -1087,11 +1094,64 @@ async function unpairDevice(){
     const seed = seedEvents();
     if(!memoryOnly) await IDB.replaceAll(seed);
     EV = seed; SY = null; saveSync(); rebuild();
+    STAFF = emptyStaff(); try { localStorage.removeItem(STAFFKEY); } catch(e){}
     if(bc) bc.postMessage({t:'mode'});
   });
   if(SYNC.ws) try { SYNC.ws.close(); } catch(e){}
   SYNC.state = 'aus';
 }
+
+/* ================= Personal & PINs ================= */
+/* Live-Betrieb: Personal und PIN-Hashes kommen vom Server (pinkus_staff) und werden hier zwischengespeichert,
+   damit die Anmeldung auch ohne WLAN klappt. Die PIN verlässt das Tablet nie: geprüft wird lokal per
+   PBKDF2-SHA256 (WebCrypto) gegen den Hash vom Server. Demo-Betrieb: Beispielpersonen, jede 4-stellige PIN. */
+const STAFFKEY = 'pinkus-staff', PINLOCKKEY = 'pinkus-pin-sperre';
+const emptyStaff = () => ({version:'', list:[]});
+let STAFF = (() => { try { const o = JSON.parse(localStorage.getItem(STAFFKEY) || 'null'); return o && Array.isArray(o.list) ? o : emptyStaff(); } catch(e){ return emptyStaff(); } })();
+const staffNames = () => live() ? STAFF.list.map(x => x.name) : USERS;
+function saveStaff(){ try { localStorage.setItem(STAFFKEY, JSON.stringify(STAFF)); } catch(e){} }
+// true, wenn sich die Personalliste geändert hat
+async function refreshStaff(){
+  if(!live()) return false;
+  const res = await rpc(SY, 'pinkus_staff', {p_token:SY.token});
+  if(!res || !Array.isArray(res.staff) || res.version === STAFF.version) return false;
+  STAFF = {version:res.version, list:res.staff};
+  saveStaff();
+  // Wer auf dem Server gesperrt wurde, wird sofort abgemeldet
+  if(U.user && !STAFF.list.some(x => x.name === U.user)){ U.user = null; U.pinUser = null; U.pin = ''; toast('Dein Zugang wurde gesperrt. Bitte bei der Leitung melden.', 'warn'); }
+  if(U.pinUser && !STAFF.list.some(x => x.name === U.pinUser)){ U.pinUser = null; U.pin = ''; }
+  return true;
+}
+
+const hexBytes = h => Uint8Array.from(h.match(/../g) || [], x => parseInt(x, 16));
+async function pbkdf2Hex(pin, saltHex, iter){
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({name:'PBKDF2', hash:'SHA-256', salt:hexBytes(saltHex), iterations:iter}, key, 256);
+  return Array.from(new Uint8Array(bits), b => b.toString(16).padStart(2, '0')).join('');
+}
+async function verifyPin(name, pin){
+  if(!live()) return /^\d{4}$/.test(pin);
+  const st = STAFF.list.find(x => x.name === name);
+  if(!st) return false;
+  if(!(window.crypto && crypto.subtle)) throw new Error('Dieser Browser kann PINs nur über HTTPS prüfen.');
+  const h = await pbkdf2Hex(pin, st.salt, st.iter);
+  let diff = h.length ^ st.hash.length; // Vergleich ohne frühen Abbruch
+  for(let i = 0; i < h.length; i++) diff |= h.charCodeAt(i) ^ st.hash.charCodeAt(i);
+  return diff === 0;
+}
+
+// Fehlversuche bremsen: ab dem 5. Fehler 30 s Pause, danach jeweils doppelt so lang (max. 15 min)
+function pinLocks(){ try { return JSON.parse(localStorage.getItem(PINLOCKKEY) || '{}'); } catch(e){ return {}; } }
+function setPinLocks(o){ try { localStorage.setItem(PINLOCKKEY, JSON.stringify(o)); } catch(e){} }
+function pinWait(name){ const l = pinLocks()[name]; return l && l.until > Date.now() ? Math.ceil((l.until - Date.now()) / 1000) : 0; }
+function pinFailed(name){
+  const all = pinLocks(), l = all[name] || {fails:0, until:0};
+  l.fails++;
+  if(l.fails >= 5) l.until = Date.now() + Math.min(900000, 30000 * Math.pow(2, l.fails - 5));
+  all[name] = l; setPinLocks(all);
+}
+function pinOk(name){ const all = pinLocks(); delete all[name]; setPinLocks(all); }
+const waitText = sec => sec >= 60 ? `${Math.ceil(sec / 60)} min` : `${sec} s`;
 
 /* ================= Zustand ================= */
 const DEVKEY = 'foyerkasse-geraet';
@@ -1101,7 +1161,7 @@ try { const d = localStorage.getItem(DEVKEY); if(d && DEV[d]) devInit = d; } cat
 if(SY && DEV[SY.kasse]) devInit = SY.kasse;
 const U = {dev:devInit, user:null, pinUser:null, pin:'', view:'kasse', cat:'fav', cart:[], mode:'now', pauseOn:false, place:null, placeName:'',
   ptab:'plan', pfilter:null, bfilter:'dev', modal:null, popKey:null, bonOpen:false,
-  pair:{url:'', key:'', code:'', kasse:devInit, name:''}, pairBusy:false};
+  pair:{url:'', key:'', code:'', kasse:devInit, name:''}, pairBusy:false, pinMsg:'', pinBusy:false};
 
 // Nur Prototyp: Hauptschrift im Tab „Abend“ umschalten, um Kandidaten am echten Layout zu vergleichen
 // Standard ist die Systemschrift: kein Netz nötig (Foyer-WLAN!), kein Render-Blocking. Web-Schriften laden nur bei Auswahl.
@@ -1709,19 +1769,34 @@ function drawerCard(dk){
 /* ---------- Anmeldung ---------- */
 function lockHTML(){
   const d = DEV[U.dev];
-  const inner = !U.pinUser
-    ? `<h2>Wer kassiert?</h2><div class="users">${USERS.map(u => `<button class="user" data-a="pickUser" data-v="${u}"><span class="av">${u[0]}</span>${u}</button>`).join('')}</div>`
-    : `<h2>Hallo ${esc(U.pinUser)}, deine PIN</h2><div class="dots" aria-label="${U.pin.length} von 4 Ziffern">${[0,1,2,3].map(i => `<i class="${i < U.pin.length ? 'f' : ''}"></i>`).join('')}</div>${keypad('pinKey', true)}<button class="link" data-a="pickUser" data-v="">Andere Person</button>`;
+  const names = staffNames();
+  let inner;
+  if(!U.pinUser && !names.length){
+    inner = `<h2>Noch kein Personal angelegt</h2>
+      <p class="hint" style="max-width:52ch">Im Supabase SQL Editor eine Person anlegen, z. B. <code>select pinkus.staff_set('Alex', '482915');</code> Danach hier abgleichen.</p>
+      <button class="btn primary" data-a="syncBtn">Jetzt abgleichen</button>`;
+  } else if(!U.pinUser){
+    inner = `<h2>Wer kassiert?</h2><div class="users">${names.map(u => `<button class="user" data-a="pickUser" data-v="${esc(u)}"><span class="av">${esc(u[0])}</span>${esc(u)}</button>`).join('')}</div>`;
+  } else {
+    const wait = pinWait(U.pinUser), n = Math.min(8, Math.max(4, U.pin.length));
+    const msg = wait ? `Zu viele falsche Versuche. Bitte ${waitText(wait)} warten.` : U.pinMsg || '';
+    inner = `<h2>Hallo ${esc(U.pinUser)}, deine PIN</h2>
+      <div class="dots ${msg ? 'err' : ''}" role="img" aria-label="${U.pin.length} Ziffern eingegeben">${Array.from({length:n}, (_, i) => `<i class="${i < U.pin.length ? 'f' : ''}"></i>`).join('')}</div>
+      <p class="pin-msg" role="alert">${esc(msg)}</p>
+      ${keypad('pinKey', true)}<button class="link" data-a="pickUser" data-v="">Andere Person</button>`;
+  }
   return `<div class="lock"><div class="lock-card">
     <div class="brand"><span class="mark" aria-hidden="true"></span><b>Pinkus</b><small>Die Kasse fürs Foyer · Prototyp</small></div>
     <button class="devchip" data-a="device"><span><small>Dieses Tablet</small><b>${d.name}</b></span></button>
     ${inner}
-    <p class="hint">Demo: Jede vierstellige PIN funktioniert. Für einen Theaterabend sind schon Beispielverkäufe und Pausenbestellungen eingetragen.</p>
+    <p class="hint">${live() ? 'PIN vergessen? Die Leitung setzt sie auf dem Server neu.' : 'Demo: Jede vierstellige PIN funktioniert. Für einen Theaterabend sind schon Beispielverkäufe und Pausenbestellungen eingetragen.'}</p>
   </div></div>`;
 }
 function keypad(action, pin){
-  const keys = ['1','2','3','4','5','6','7','8','9', pin ? '' : '00', '0', 'back'];
-  return `<div class="keypad">${keys.map(k => k === '' ? '<span></span>' : `<button data-a="${action}" data-v="${k}" ${k === 'back' ? 'aria-label="Löschen"' : ''}>${k === 'back' ? '⌫' : k}</button>`).join('')}</div>`;
+  // PIN-Feld: unten links „OK“ statt „00“; im Live-Betrieb ist die PIN-Länge (4–8) nicht festgelegt
+  const keys = ['1','2','3','4','5','6','7','8','9', pin ? 'ok' : '00', '0', 'back'];
+  const okDis = pin && (U.pin.length < 4 || U.pinBusy || pinWait(U.pinUser));
+  return `<div class="keypad">${keys.map(k => `<button data-a="${action}" data-v="${k}" ${k === 'back' ? 'aria-label="Löschen"' : k === 'ok' ? `class="ok" aria-label="PIN bestätigen" ${okDis ? 'disabled' : ''}` : ''}>${k === 'back' ? '⌫' : k === 'ok' ? (U.pinBusy ? '…' : 'OK') : k}</button>`).join('')}</div>`;
 }
 
 /* ---------- Modals ---------- */
@@ -2104,13 +2179,36 @@ const A = {
   bonClose(){ closeBon(); },
   device(){ if(live()){ toast(`Dieses Tablet ist fest als ${DEV[SY.kasse].name} gekoppelt.`); return; } U.modal = {type:'device'}; render(); },
   setDev(v){ if(live()) return; U.dev = v; U.cart = []; resetPause(); U.cat = 'fav'; U.pfilter = null; U.modal = null; try { localStorage.setItem(DEVKEY, v); } catch(e){} render(); },
-  lock(){ U.user = null; U.pinUser = null; U.pin = ''; render(); },
-  pickUser(v){ U.pinUser = v || null; U.pin = ''; render(); },
-  pinKey(v){
-    if(v === 'back') U.pin = U.pin.slice(0, -1);
-    else if(U.pin.length < 4) U.pin += v;
-    if(U.pin.length === 4){ U.user = U.pinUser; U.pinUser = null; U.pin = ''; U.view = 'kasse'; }
+  lock(){
+    // Ohne Personal auf dem Server käme danach niemand mehr hinein
+    if(live() && !STAFF.list.length){ toast('Erst Personal auf dem Server anlegen, sonst kommt nach dem Abmelden niemand mehr hinein.', 'warn'); return; }
+    U.user = null; U.pinUser = null; U.pin = ''; U.pinMsg = ''; render();
+  },
+  pickUser(v){ U.pinUser = v || null; U.pin = ''; U.pinMsg = ''; render(); },
+  async pinKey(v){
+    if(U.pinBusy || !U.pinUser) return;
+    const wait = pinWait(U.pinUser);
+    if(wait){ U.pin = ''; render(); return; }
+    if(v === 'back'){ U.pin = U.pin.slice(0, -1); U.pinMsg = ''; render(); return; }
+    if(v !== 'ok'){
+      if(U.pin.length < 8) U.pin += v;
+      U.pinMsg = ''; render();
+      if(!live() && U.pin.length === 4) return A.pinKey('ok'); // Demo: wie bisher ohne OK
+      return;
+    }
+    if(U.pin.length < 4) return;
+    const name = U.pinUser, pin = U.pin;
+    U.pinBusy = true; render();
+    let ok = false, err = '';
+    try { ok = await verifyPin(name, pin); } catch(e){ err = e.message; }
+    U.pinBusy = false;
+    if(ok){ pinOk(name); U.user = name; U.pinUser = null; U.pin = ''; U.pinMsg = ''; U.view = 'kasse'; render(); return; }
+    if(!err) pinFailed(name);
+    U.pin = ''; U.pinMsg = err || 'Die PIN stimmt nicht.';
     render();
+    haptic([30, 50, 30]);
+    const dots = document.querySelector('.dots');
+    if(dots && !RM.matches) dots.animate([{transform:'translateX(0)'}, {transform:'translateX(-10px)'}, {transform:'translateX(8px)'}, {transform:'translateX(-5px)'}, {transform:'translateX(2px)'}, {transform:'translateX(0)'}], {duration:380, easing:'ease-out'});
   },
   cat(v){ U.cat = v; render(); const el = document.querySelector('[data-keep="prods"]'); if(el) el.scrollTop = 0; },
   add(v){ const p = PM[v]; if(p.variants){ U.modal = {type:'variant', pid:v}; render(); return; } addCart(v); render(); },
@@ -2261,7 +2359,8 @@ const A = {
     try {
       await pairDevice(U.pair);
       U.pair.code = ''; U.modal = null; U.cart = []; resetPause();
-      toast(`Gekoppelt als ${DEV[SY.kasse].name}`, 'ok');
+      if(STAFF.list.length) toast(`Gekoppelt als ${DEV[SY.kasse].name} · ${STAFF.list.length} Personen`, 'ok');
+      else toast(`Gekoppelt als ${DEV[SY.kasse].name}. Auf dem Server ist noch kein Personal angelegt: vor dem Abmelden anlegen!`, 'warn');
     } catch(err){
       U.modal = null;
       toast(err.name === 'AbortError' ? 'Server antwortet nicht.' : (err.message || 'Koppeln fehlgeschlagen'), 'warn');
@@ -2329,6 +2428,9 @@ document.addEventListener('keydown', e => {
     else if(!e.shiftKey && document.activeElement === last){ e.preventDefault(); first.focus(); }
   }
 });
+// Während einer PIN-Sperre jede Sekunde die Restzeit zeigen, und einmal, wenn sie abgelaufen ist
+let pinWaiting = false;
+setInterval(() => { const w = !U.user && U.pinUser ? pinWait(U.pinUser) : 0; if(w > 0 || pinWaiting){ pinWaiting = w > 0; render(); } }, 1000);
 setInterval(() => {
   document.querySelectorAll('[data-clock]').forEach(el => el.textContent = hm(Date.now()));
   document.querySelectorAll('[data-pause]').forEach(el => el.textContent = pauseInfo());

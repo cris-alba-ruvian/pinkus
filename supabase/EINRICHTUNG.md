@@ -23,6 +23,16 @@ So kommen die Tablets in den Live-Betrieb. Dauer: etwa 20 Minuten.
    select pinkus.set_pairing_code('hier-euer-langer-code');
    ```
 
+4. **Personal anlegen**, und zwar vor dem Koppeln des ersten Tablets. Ohne Personal kommt nach dem
+   Abmelden niemand mehr in die Kasse. Für jede Person eine Zeile mit Name und PIN (4–8 Ziffern):
+
+   ```sql
+   select pinkus.staff_set('Alex', '482915');
+   select pinkus.staff_set('Jana', '730158');
+   ```
+
+   Zu einfache PINs wie `1234` oder `1111` lehnt der Server ab. Gespeichert wird nur ein Hash, nie die PIN.
+
 ## 3. Realtime einschalten
 
 Unter **Project Settings → Realtime** den öffentlichen Zugriff auf Kanäle erlauben.
@@ -71,6 +81,13 @@ Danach ist das Tablet fest dieser Kasse zugeordnet. Oben rechts steht dann „Li
 
 - **Neuer Abend:** Nach dem Z-Bon im Tab „Abend“ auf **Neuen Abend beginnen** tippen.
   Die Belegnummern laufen pro Kasse weiter.
+- **Personal:** Die Tablets holen Namen und PIN-Hashes beim Abgleich (alle 15 s) und speichern sie.
+  So klappt die Anmeldung auch ohne WLAN. Geprüft wird die PIN auf dem Tablet, sie wird nie übertragen.
+  - Person anlegen oder PIN ändern: `select pinkus.staff_set('Alex', '482915');`
+  - Person sperren: `select pinkus.staff_disable('Alex');` Ist die Person gerade angemeldet,
+    wird sie beim nächsten Abgleich abgemeldet. Ihre bisherigen Verkäufe bleiben erhalten.
+  - Übersicht: `select name, active, updated_at from pinkus.staff order by name;`
+  - Nach 5 falschen PINs sperrt das Tablet die Person für 30 s, danach jeweils doppelt so lange (max. 15 min).
 - **Tablet verloren:** sperren (SQL Editor):
   `update pinkus.devices set active = false where name = 'iPad Kerle';`
 - **Doppelte Belegnummern prüfen** (sollte immer leer sein):
@@ -80,7 +97,6 @@ Danach ist das Tablet fest dieser Kasse zugeordnet. Oben rechts steht dann „Li
 
 ## Noch nicht enthalten
 
-- **Personal-PINs:** Jede vierstellige PIN funktioniert noch, die Prüfung auf dem Server fehlt.
 - **Tagesabschluss:** Er prüft bisher nur, ob das eigene Tablet alles gesendet hat,
   nicht alle Tablets.
 - **TSE und DSFinV-K** (KassenSichV) fehlen noch.
