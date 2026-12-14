@@ -23,6 +23,8 @@ create table if not exists pinkus.settings (
   updated_at   timestamptz not null default now()
 );
 insert into pinkus.settings (id) values (true) on conflict do nothing;
+-- Betriebsdaten für Belege und Export (Name, Anschrift, Steuernummer …), gepflegt von der Leitung
+alter table pinkus.settings add column if not exists business jsonb;
 
 create table if not exists pinkus.devices (
   id         uuid primary key default gen_random_uuid(),
@@ -342,6 +344,7 @@ declare
 begin
   d := pinkus.device_for(p_token);
   return jsonb_build_object(
+    'business', (select business from pinkus.settings where id),
     'products', coalesce((select jsonb_agg(p.data || jsonb_build_object('id', p.id, 'active', p.active, 'sort', p.sort)
                                            order by p.sort, p.id) from pinkus.products p), '[]'::jsonb),
     'version', (select coalesce(extract(epoch from max(updated_at)), 0)::text || ':' || count(*) from pinkus.products));
@@ -509,6 +512,49 @@ select dev, (data ->> 'n')::int as n, count(*) as anzahl, array_agg(seq order by
  group by dev, (data ->> 'n')::int
 having count(*) > 1;
 
+-- ---------- Betriebsdaten speichern (nur Leitung, mit PIN) ----------
+-- Änderungen landen im selben unveränderlichen Protokoll wie die Getränkekarte (product_id = '_betrieb').
+create or replace function public.pinkus_business_save(p_token text, p_user text, p_pin text, p_data jsonb)
+returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  d   pinkus.devices;
+  st  pinkus.staff;
+  v   jsonb := '{}'::jsonb;
+  k   text;
+  old jsonb;
+begin
+  d := pinkus.device_for(p_token);
+  select * into st from pinkus.staff where name = btrim(coalesce(p_user, '')) and active;
+  if not found or st.role <> 'leitung' then
+    perform pg_sleep(0.4);
+    raise exception 'Nur die Leitung darf die Betriebsdaten ändern' using errcode = '42501';
+  end if;
+  if pinkus.pbkdf2_sha256(coalesce(p_pin, ''), st.pin_salt, st.iterations) <> st.pin_hash then
+    perform pg_sleep(0.4);
+    raise exception 'PIN falsch' using errcode = '28P01';
+  end if;
+  if jsonb_typeof(p_data) is distinct from 'object' then
+    raise exception 'Ungültige Betriebsdaten' using errcode = '22023';
+  end if;
+  foreach k in array array['name', 'strasse', 'plz', 'ort', 'telefon', 'stnr', 'ustid', 'fuss'] loop
+    v := v || jsonb_build_object(k, btrim(coalesce(p_data ->> k, '')));
+  end loop;
+  if length(v ->> 'name') not between 1 and 60 or length(v ->> 'strasse') > 60 or length(v ->> 'ort') > 40
+     or length(v ->> 'telefon') > 30 or length(v ->> 'fuss') > 120
+     or (v ->> 'plz') !~ '^([0-9]{5})?$'
+     or (v ->> 'stnr') !~ '^([0-9][0-9 /]{8,18}[0-9])?$'
+     or (v ->> 'ustid') !~ '^(DE[0-9]{9})?$' then
+    raise exception 'Betriebsdaten unvollständig oder ungültig' using errcode = '22023';
+  end if;
+  select business into old from pinkus.settings where id;
+  if old is distinct from v then
+    update pinkus.settings set business = v, updated_at = now() where id;
+    insert into pinkus.product_log (product_id, by_name, device_id, old, new) values ('_betrieb', st.name, d.id, old, v);
+  end if;
+  return v;
+end $$;
+
 -- ---------- Auswertungen (nur Leitung, mit PIN) ----------
 -- Die Tablets kennen nur den laufenden Abend. Für Auswertungen über Wochen und Monate holt die Leitung die
 -- Buchungen eines Zeitraums seitenweise (p_after = letzte seq der vorigen Seite). Gerechnet wird in der App.
@@ -572,6 +618,8 @@ revoke execute on function public.pinkus_products_save(text, text, text, jsonb) 
 grant execute on function public.pinkus_products(text) to anon, authenticated;
 grant execute on function public.pinkus_product_log(text, integer) to anon, authenticated;
 grant execute on function public.pinkus_products_save(text, text, text, jsonb) to anon, authenticated;
+revoke execute on function public.pinkus_business_save(text, text, text, jsonb) from public;
+grant execute on function public.pinkus_business_save(text, text, text, jsonb) to anon, authenticated;
 revoke execute on function public.pinkus_report_events(text, text, text, bigint, bigint, bigint, integer) from public;
 grant execute on function public.pinkus_report_events(text, text, text, bigint, bigint, bigint, integer) to anon, authenticated;
 

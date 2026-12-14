@@ -358,6 +358,11 @@ small,.t-sub,.eyebrow,.tag,.pill,.badge,.fine,.legend{letter-spacing:.01em}
 
 /* ---------- Auswertungen ---------- */
 .adminseg{display:inline-flex;margin-bottom:18px}
+.bizwarn{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:18px}
+.cards3.bizgrid{grid-template-columns:minmax(0,1.4fr) minmax(280px,1fr)}
+.bizprev{margin:0 auto}
+.errs{margin:0;padding-left:18px;color:var(--danger)}
+@media (max-width:760px){.cards3.bizgrid{grid-template-columns:1fr}}
 .rtool{flex-wrap:wrap;gap:10px}
 .rtool .seg{flex:0 1 auto}
 .rcustom{display:flex;align-items:center;gap:10px;flex-wrap:wrap;color:var(--muted)}
@@ -998,7 +1003,7 @@ async function pairDevice(f){
     if(bc) bc.postMessage({t:'mode'});
   });
   if(DEV[SY.kasse]){ U.dev = SY.kasse; try { localStorage.setItem(DEVKEY, SY.kasse); } catch(e){} }
-  writeJSON(KARTEKEY, null); applyKarte(); U.view = office() ? 'verwaltung' : 'kasse';
+  writeJSON(KARTEKEY, null); applyKarte(); writeJSON(BIZKEY, null); applyBusiness(); U.view = office() ? 'verwaltung' : 'kasse';
   SYNC.state = 'verbinde';
   await syncNow();
   connectRealtime();
@@ -1009,7 +1014,7 @@ async function unpairDevice(){
     if(!memoryOnly) await IDB.replaceAll(seed);
     EV = seed; SY = null; saveSync(); rebuild();
     STAFF = emptyStaff(); try { localStorage.removeItem(STAFFKEY); } catch(e){}
-    writeJSON(KARTEKEY, null); applyKarte(); ADMIN = null;
+    writeJSON(KARTEKEY, null); applyKarte(); writeJSON(BIZKEY, null); applyBusiness(); ADMIN = null;
     if(bc) bc.postMessage({t:'mode'});
   });
   if(SYNC.ws) try { SYNC.ws.close(); } catch(e){}
@@ -1075,6 +1080,10 @@ const KARTEKEY = 'pinkus-karte', KARTEDEMO = 'pinkus-karte-demo', PLOGDEMO = 'pi
 const readJSON = (k, def) => { try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return v == null ? def : v; } catch(e){ return def; } };
 const writeJSON = (k, v) => { try { if(v == null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch(e){} };
 const KARTE = {version:'', source:'eingebaut', at:null};
+// Betriebsdaten: kommen mit der Karte vom Server (live) bzw. aus diesem Browser (Demo)
+const BIZKEY = 'pinkus-betrieb', BIZDEMO = 'pinkus-betrieb-demo';
+let BIZ = C.normBusiness(null);
+function applyBusiness(){ BIZ = C.normBusiness(readJSON(live() ? BIZKEY : BIZDEMO, null)); }
 function applyKarte(){
   const c = live() ? readJSON(KARTEKEY, null) : readJSON(KARTEDEMO, null);
   if(c && Array.isArray(c.list) && c.list.length){
@@ -1086,6 +1095,7 @@ async function refreshProducts(force){
   if(!live()) return false;
   const res = await optRpc('pinkus_products', {p_token:SY.token});
   if(!res || !Array.isArray(res.products)) return false;
+  if('business' in res && JSON.stringify(res.business) !== JSON.stringify(readJSON(BIZKEY, null))){ writeJSON(BIZKEY, res.business); applyBusiness(); }
   if(!force && res.version === KARTE.version && (res.products.length ? KARTE.source === 'server' : KARTE.source === 'eingebaut')) return false;
   writeJSON(KARTEKEY, {version:res.version, list:res.products, at:Date.now()});
   applyKarte();
@@ -1105,6 +1115,7 @@ let ADMIN = null; // {name, pin} der angemeldeten Leitung, nur im Arbeitsspeiche
 const waitText = sec => sec >= 60 ? `${Math.ceil(sec / 60)} min` : `${sec} s`;
 
 applyKarte();
+applyBusiness();
 
 /* ================= TSE ================= */
 /* Jeder Verkauf und jedes Storno wird direkt nach dem Buchen von der TSE signiert. Die Signatur ist ein eigenes
@@ -1136,7 +1147,7 @@ async function signReceipt(e){
 const qrSVG = (text, label) => window.PinkusQR.toSVG(window.PinkusQR.encode(text, 'L'), {label, dark:'#1E1B17', light:'#F6F2E9'});
 function ebonLink(r){
   const o = r.orderId && S.orders.find(x => x.id === r.orderId);
-  return location.origin + location.pathname.replace(/[^/]*$/, '') + 'bon.html#' + C.ebonEncode(r, {place: o ? placeLabel(o.place) : null});
+  return location.origin + location.pathname.replace(/[^/]*$/, '') + 'bon.html#' + C.ebonEncode(r, {place: o ? placeLabel(o.place) : null, business: BIZ});
 }
 
 /* ================= Zustand ================= */
@@ -1344,12 +1355,12 @@ function renderModal(){
 function topHTML(){
   const d = DEV[U.dev];
   const open = S.orders.filter(o => !o.served).length;
-  const cur = id => U.view === id || (!office() && id === 'verwaltung' && U.view === 'auswertung'); // Auswertungen liegen am Tablet unter „Verwaltung“
+  const cur = id => U.view === id || (!office() && id === 'verwaltung' && (U.view === 'auswertung' || U.view === 'betrieb')); // Auswertungen liegen am Tablet unter „Verwaltung“
   const tab = (id, label, extra = '') => `<button class="tab ${cur(id) ? 'on' : ''}" data-a="nav" data-v="${id}" ${cur(id) ? 'aria-current="page"' : ''}>${label}${extra}</button>`;
   return `<header class="top">
     <button class="devchip" data-a="device" aria-label="Tablet wechseln"><span class="mark" aria-hidden="true"></span><span><b>${office() ? kasseName('buero') : d.name}</b></span></button>
     <nav class="tabs" aria-label="Bereiche">
-      ${office() ? tab('verwaltung','Getränkekarte') + tab('auswertung','Auswertungen') : tab('kasse','Kasse') + tab('pause','Pause', open ? ` <span class="badge">${open}</span>` : '') + tab('belege','Belege') + tab('abend','Abend') + (isLeitung() ? tab('verwaltung','Verwaltung') : '')}
+      ${office() ? tab('verwaltung','Getränkekarte') + tab('auswertung','Auswertungen') + tab('betrieb','Betrieb') : tab('kasse','Kasse') + tab('pause','Pause', open ? ` <span class="badge">${open}</span>` : '') + tab('belege','Belege') + tab('abend','Abend') + (isLeitung() ? tab('verwaltung','Verwaltung') : '')}
     </nav>
     <div class="showinfo"><b data-clock>${hm(Date.now())}</b><small data-pause>${pauseInfo()}</small></div>
     ${syncPill()}
@@ -1371,6 +1382,7 @@ function syncPill(){
 
 function viewHTML(){
   if(U.view === 'auswertung') return isLeitung() ? auswertungHTML() : noAccessHTML();
+  if(U.view === 'betrieb') return isLeitung() ? betriebHTML() : noAccessHTML();
   if(office() || U.view === 'verwaltung') return isLeitung() ? verwaltungHTML() : noAccessHTML();
   if(U.view === 'pause') return pauseHTML();
   if(U.view === 'belege') return belegeHTML();
@@ -1680,7 +1692,6 @@ function tseCard(){
 /* Live: Buchungen des Zeitraums vom Server (nur Leitung, mit PIN). Demo: erfundene frühere Abende plus die echten
    Demo-Buchungen von heute. Gerechnet wird mit PinkusReport, also mit demselben Kern wie Kasse und Z-Bon. */
 const REP = window.PinkusReport, XP = window.PinkusExport;
-const BETRIEB = {name:'Foyer-Gastronomie', strasse:'', plz:'', ort:'', stnr:'', ustid:''}; // TODO: echte Betriebsdaten
 const todayKey = () => REP.dateKey(Date.now());
 function repPreset(id){
   const p = REP.presets(todayKey()).find(x => x.id === id) || REP.presets(todayKey())[2];
@@ -1751,7 +1762,45 @@ function shareRows(items, total){
   return items.map(([label, val, extra]) => `<div class="srow"><span class="sl">${label}</span><span class="sv">${extra || ''}${EUR(val)}</span>
     <span class="sb"><i style="width:${total > 0 ? Math.max(0, val / total * 100).toFixed(1) : 0}%"></i></span></div>`).join('');
 }
-const adminSeg = () => office() ? '' : `<div class="seg adminseg" role="group" aria-label="Verwaltung"><button class="${U.view === 'verwaltung' ? 'on' : ''}" data-a="nav" data-v="verwaltung">Getränkekarte</button><button class="${U.view === 'auswertung' ? 'on' : ''}" data-a="nav" data-v="auswertung">Auswertungen</button></div>`;
+const adminSeg = () => office() ? '' : `<div class="seg adminseg" role="group" aria-label="Verwaltung"><button class="${U.view === 'verwaltung' ? 'on' : ''}" data-a="nav" data-v="verwaltung">Getränkekarte</button><button class="${U.view === 'auswertung' ? 'on' : ''}" data-a="nav" data-v="auswertung">Auswertungen</button><button class="${U.view === 'betrieb' ? 'on' : ''}" data-a="nav" data-v="betrieb">Betrieb</button></div>`;
+// Hinweis, solange Name und Anschrift fehlen (Pflicht auf dem Beleg)
+const bizWarn = () => C.businessComplete(BIZ) || U.view === 'betrieb' ? ''
+  : `<div class="card warncard bizwarn"><span><b>Betriebsdaten fehlen.</b> Name und Anschrift müssen auf jedem Beleg stehen.</span><button class="btn sm primary" data-a="nav" data-v="betrieb">Jetzt eintragen</button></div>`;
+function betriebHTML(){
+  const B = U.biz || (U.biz = {f:{...BIZ}, err:[], busy:false}), f = B.f;
+  const canEdit = !live() || SYNC.state === 'live';
+  const inp = (k, label, ph = '', extra = '') => `<label class="field"><span>${label}</span><input data-bf="${k}" type="text" value="${esc(f[k])}" placeholder="${esc(ph)}" ${canEdit ? '' : 'disabled'} ${extra}></label>`;
+  const prev = C.normBusiness(f);
+  return `<section class="scroll abend betrieb" data-keep="betrieb">
+    <div>${adminSeg()}<div class="sec-title"><h2>Betrieb</h2><p>Steht auf jedem Beleg, im E-Bon und im Export.${live() ? ' Gilt für alle Kassen.' : ' Demo: bleibt in diesem Browser.'}</p></div></div>
+    <div class="cards3 bizgrid">
+      <div class="card">
+        <div class="pform">
+          ${inp('name', 'Name des Betriebs (Pflicht)', 'z. B. Theater am Ring Gastronomie GmbH', 'maxlength="60" autocomplete="organization"')}
+          ${inp('strasse', 'Straße und Hausnummer (Pflicht)', '', 'maxlength="60" autocomplete="street-address"')}
+          <div class="g2">${inp('plz', 'PLZ (Pflicht)', '', 'maxlength="5" inputmode="numeric" autocomplete="postal-code"')}${inp('ort', 'Ort (Pflicht)', '', 'maxlength="40" autocomplete="address-level2"')}</div>
+          ${inp('telefon', 'Telefon (freiwillig)', '', 'maxlength="30" inputmode="tel"')}
+          <div class="g2">${inp('stnr', 'Steuernummer', 'z. B. 214/5678/1234', 'maxlength="20" inputmode="numeric"')}${inp('ustid', 'USt-IdNr.', 'DE123456789', 'maxlength="11"')}</div>
+          ${inp('fuss', 'Fußzeile (freiwillig)', 'z. B. Vielen Dank und einen schönen Abend!', 'maxlength="120"')}
+          ${B.err.length ? `<ul class="errs">${B.err.map(e => `<li>${esc(e)}</li>`).join('')}</ul>` : ''}
+          ${canEdit ? '' : '<p class="note" style="margin:0">Keine Verbindung zum Server. Betriebsdaten lassen sich nur mit Verbindung ändern.</p>'}
+          <div class="actions"><button class="btn primary" data-a="bizSave" ${canEdit && !B.busy ? '' : 'disabled'}>${B.busy ? 'Speichere …' : 'Speichern'}</button></div>
+          <p class="fine" style="margin:0">Steuernummer oder USt-IdNr. sind auf Belegen bis 250 € nicht nötig, werden aber für den DSFinV-K-Export gebraucht. Ist eine angegeben, steht sie auch auf dem Beleg.</p>
+        </div>
+      </div>
+      <div><div class="paper bizprev" aria-label="Vorschau Belegkopf">${bizHead(prev)}<hr><div class="f c">… Positionen, Summe, TSE …</div>${bizFoot(prev)}</div>
+        <p class="fine c">Vorschau des Belegkopfs</p></div>
+    </div>
+    <div><div class="sec-title"><h2>Letzte Änderungen</h2><p>Betriebsdaten und Getränkekarte, mit Name und Zeit.</p></div><div class="card">${plogHTML()}</div></div>
+  </section>`;
+}
+// Belegkopf und -fuß aus den Betriebsdaten
+function bizHead(b){
+  const [first, ...rest] = C.businessLines(b);
+  const tax = C.businessTaxLine(b);
+  return `<div class="c hd">${esc(first)}</div>${rest.map(l => `<div class="c">${esc(l)}</div>`).join('')}${tax ? `<div class="c f">${esc(tax)}</div>` : ''}`;
+}
+const bizFoot = b => b.fuss ? `<hr><div class="c">${esc(b.fuss)}</div>` : '';
 function auswertungHTML(){
   const R = U.rep, ps = REP.presets(todayKey());
   const seg = `<div class="seg" role="group" aria-label="Zeitraum">${ps.map(p => `<button class="${R.preset === p.id ? 'on' : ''}" data-a="repPreset" data-v="${p.id}">${p.name}</button>`).join('')}</div>`;
@@ -1855,6 +1904,7 @@ function verwaltungHTML(){
   return `<section class="scroll verwaltung" data-keep="verwaltung">
     <div>
       ${adminSeg()}
+      ${bizWarn()}
       <div class="sec-title"><h2>Getränkekarte</h2><p>${esc(karteSource())}</p></div>
       <div class="actions" style="margin-bottom:14px"><button class="btn primary" data-a="pNew" ${canEdit ? '' : 'disabled'}>+ Neues Getränk</button>
         ${live() ? `<button class="btn ghost" data-a="karteSync">Karte neu laden</button>` : ''}</div>
@@ -1868,7 +1918,7 @@ function verwaltungHTML(){
     ${office() ? `<div><div class="sec-title"><h2>Verbindung</h2></div><div class="cards3">${connCard()}</div></div>` : ''}
   </section>`;
 }
-const FIELD_LABEL = {name:'Name', sub:'Zusatz', price:'Preis', vat:'MwSt', cat:'Kategorie', sum:'Gruppe', stations:'Theken', fav:'Schnellwahl',
+const FIELD_LABEL = {strasse:'Straße', plz:'PLZ', ort:'Ort', telefon:'Telefon', stnr:'Steuernummer', ustid:'USt-IdNr.', fuss:'Fußzeile', name:'Name', sub:'Zusatz', price:'Preis', vat:'MwSt', cat:'Kategorie', sum:'Gruppe', stations:'Theken', fav:'Schnellwahl',
   variants:'Sorten', glass:'Glas', glassName:'Glas (Text)', amount:'Menge', steps:'Zubereitung', garnish:'Garnitur', allergens:'Allergene', note:'Hinweis', active:'Im Verkauf', sort:'Position'};
 function fmtVal(k, v){
   if(v == null || v === '') return '–';
@@ -1885,7 +1935,7 @@ function plogHTML(){
   return `<ul class="loglist">${list.slice(0, 30).map(x => {
     const d = productDiff(x.old, x.new); delete d.id;
     const what = !x.old ? 'neu angelegt' : Object.keys(d).map(k => `${FIELD_LABEL[k] || k}: ${esc(fmtVal(k, d[k][0]))} → ${esc(fmtVal(k, d[k][1]))}`).join(' · ') || 'keine Änderung';
-    return `<li><span class="muted">${new Date(x.at).toLocaleString('de-DE', {dateStyle:'short', timeStyle:'short'})} · ${esc(x.by)}</span><br><b>${esc((x.new && x.new.name) || x.id)}</b>: ${what}</li>`;
+    return `<li><span class="muted">${new Date(x.at).toLocaleString('de-DE', {dateStyle:'short', timeStyle:'short'})} · ${esc(x.by)}</span><br><b>${x.id === '_betrieb' ? 'Betriebsdaten' : esc((x.new && x.new.name) || x.id)}</b>: ${what}</li>`;
   }).join('')}</ul>`;
 }
 async function loadPlog(){
@@ -2208,7 +2258,7 @@ function receiptPaper(r){
   const letter = rate => rate === 19 ? 'A' : 'B';
   const o = r.orderId && S.orders.find(x => x.id === r.orderId);
   return `<div class="paper">
-    <div class="c hd">FOYER-GASTRONOMIE</div>
+    ${bizHead(BIZ)}
     ${live() ? '' : '<div class="c demo">DEMO-BELEG · PROTOTYP</div>'}
     <hr>
     <div class="r"><span>${r.kind === 'storno' ? 'STORNO-Beleg' : 'Beleg'} ${r.nr}</span><span>${d.toLocaleDateString('de-DE')} ${hm(r.ts)}</span></div>
@@ -2226,6 +2276,7 @@ function receiptPaper(r){
       ${vat.filter(v => v.gross).map(v => `<span>${letter(v.rate)} ${v.rate}%</span><span>${NUM(v.net)}</span><span>${NUM(v.tax)}</span><span>${NUM(v.gross)}</span>`).join('')}</div>
     <hr>
     ${tseBlock(r)}
+    ${bizFoot(BIZ)}
   </div>`;
 }
 function tseBlock(r){
@@ -2246,6 +2297,8 @@ function zPaper(){
   const diffOf = dk => { if(snap) return snap.diff[dk]; const dr = S.drawers[dk]; return dr.counted == null ? null : dr.counted - dStats(dk).soll; };
   const drs = snap ? Object.keys(snap.diff) : Object.keys(DRAWER).filter(drawerActive);
   return `<div class="paper">
+    ${bizHead(BIZ)}
+    <hr>
     <div class="c hd">Z-BON · TAGESABSCHLUSS</div>
     <div class="c demo">DEMO · PROTOTYP</div>
     <hr>
@@ -2452,6 +2505,7 @@ document.addEventListener('touchstart', () => {}, {passive:true});
 const A = {
   nav(v, el){
     if(v === 'verwaltung'){ if(!isLeitung()) return; loadPlog(); }
+    if(v === 'betrieb'){ if(!isLeitung()) return; U.biz = {f:{...BIZ}, err:[], busy:false}; }
     if(v === 'auswertung'){ if(!isLeitung()) return; if(!U.rep.from) repPreset('monat'); if(!U.rep.evs && U.rep.status !== 'laden') setTimeout(loadReport, 0); }
     U.view = v; if(el && el.dataset.tab) U.ptab = el.dataset.tab; U.modal = null; U.bonOpen = false; render(); },
   bonToggle(){ if(U.bonOpen) closeBon(); else { U.bonOpen = true; render(); } },
@@ -2622,6 +2676,35 @@ const A = {
   zbon(){ U.modal = {type:'zbon'}; render(); },
   logShow(){ U.modal = {type:'log'}; render(); },
   ebon(v){ U.modal = {type:'ebon', nr:v}; render(); },
+  async bizSave(){
+    const B = U.biz;
+    if(!B || B.busy || !isLeitung()) return;
+    const b = C.normBusiness(B.f);
+    B.err = C.validateBusiness(b);
+    if(!B.f.name || !B.f.name.trim()) B.err.unshift('Name des Betriebs fehlt');
+    if(B.err.length){ render(); return; }
+    if(JSON.stringify(b) === JSON.stringify(BIZ)){ toast('Keine Änderung'); return; }
+    const entry = {id:'_betrieb', by:U.user, old:{...BIZ}, new:b, at:Date.now()};
+    if(!live()){
+      writeJSON(BIZDEMO, b); applyBusiness();
+      writeJSON(PLOGDEMO, [entry, ...readJSON(PLOGDEMO, [])].slice(0, 100)); U.plog = readJSON(PLOGDEMO, []);
+      B.f = {...BIZ}; render(); toast('Betriebsdaten gespeichert', 'ok'); return;
+    }
+    if(!ADMIN || ADMIN.name !== U.user){ B.err = ['Bitte einmal ab- und wieder anmelden, dann speichern.']; render(); return; }
+    B.busy = true; render();
+    try {
+      const res = await rpc(SY, 'pinkus_business_save', {p_token:SY.token, p_user:ADMIN.name, p_pin:ADMIN.pin, p_data:b});
+      writeJSON(BIZKEY, res); applyBusiness();
+      B.f = {...BIZ}; B.busy = false; render(); toast('Betriebsdaten gespeichert · gelten jetzt an allen Kassen', 'ok');
+      loadPlog();
+    } catch(e){
+      B.busy = false;
+      B.err = [missingFn(e) ? 'Der Server kennt die Betriebsdaten noch nicht: bitte schema.sql im Supabase SQL Editor ausführen.'
+        : e.status ? e.message : 'Keine Verbindung zum Server. Bitte gleich noch einmal versuchen.'];
+      if(e.status && e.status !== 401 && !missingFn(e)) logErr('betrieb', e.message);
+      render();
+    }
+  },
   repPreset(v){ repPreset(v); U.rep.evs = null; loadReport(); },
   repLoad(){ U.rep.preset = (REP.presets(todayKey()).find(p => p.from === U.rep.from && p.to === U.rep.to) || {}).id || null; loadReport(); },
   repSel(v){ U.rep.sel = U.rep.sel === v ? null : v; render(); },
@@ -2631,7 +2714,7 @@ const A = {
     if(v === 'belege') download(`Pinkus_Belege_${tag}.csv`, XP.receiptsCsv(R.evs), 'text/csv;charset=utf-8');
     if(v === 'abende') download(`Pinkus_Abende_${tag}.csv`, XP.eveningsCsv(R.evs), 'text/csv;charset=utf-8');
     if(v === 'getraenke') download(`Pinkus_Getraenke_${tag}.csv`, XP.productsCsv(R.sum), 'text/csv;charset=utf-8');
-    if(v === 'dsfinvk') download(`Pinkus_DSFinV-K_${tag}.zip`, new Blob([XP.zip(XP.dsfinvk(R.evs, {betrieb:BETRIEB, version:APP_VERSION}))], {type:'application/zip'}));
+    if(v === 'dsfinvk') download(`Pinkus_DSFinV-K_${tag}.zip`, new Blob([XP.zip(XP.dsfinvk(R.evs, {betrieb:BIZ, version:APP_VERSION}))], {type:'application/zip'}));
     toast('Export erstellt', 'ok');
   },
   printPaper(){ document.body.classList.add('printing'); setTimeout(() => { window.print(); document.body.classList.remove('printing'); }, 50); },
@@ -2769,10 +2852,12 @@ document.addEventListener('input', e => {
     if(e.target.type === 'checkbox' || pf === 'price' || e.target.tagName === 'SELECT') render();
     return;
   }
+  if(e.target.dataset && e.target.dataset.bf && U.biz){ U.biz.f[e.target.dataset.bf] = e.target.value; return; }
   if(e.target.id === 'placeName') U.placeName = e.target.value;
   if(PAIRFIELD[e.target.id]) U.pair[PAIRFIELD[e.target.id]] = e.target.value;
 });
 document.addEventListener('change', e => {
+  if(e.target.dataset && e.target.dataset.bf && U.view === 'betrieb'){ render(); return; } // Vorschau nach dem Feld aktualisieren
   if(e.target.id === 'repFrom' || e.target.id === 'repTo'){
     if(/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)) U.rep[e.target.id === 'repFrom' ? 'from' : 'to'] = e.target.value;
     return;

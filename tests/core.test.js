@@ -301,3 +301,26 @@ test('Neues Getränk ohne Gruppe landet trotzdem in der Vorbereitungsliste', () 
   });
   C.setProducts(C.BUILTIN);
 });
+
+// ---------- Betriebsdaten ----------
+test('Betriebsdaten: bereinigt, geprüft, Kopfzeilen', () => {
+  const b = C.normBusiness({name:'  Theater  Foyer ', strasse:'Hauptstr. 1', plz:'50667', ort:'Köln', ustid:'de 123 456 789'});
+  assert.equal(b.name, 'Theater Foyer');
+  assert.equal(b.ustid, 'DE123456789');
+  assert.deepEqual(C.validateBusiness(b), []);
+  assert.equal(C.businessComplete(b), true);
+  assert.deepEqual(C.businessLines(b), ['Theater Foyer', 'Hauptstr. 1', '50667 Köln']);
+  assert.equal(C.normBusiness({}).name, 'Foyer-Gastronomie', 'ohne Daten der bisherige Kopf');
+  assert.equal(C.businessComplete(C.normBusiness({})), false);
+  const bad = C.normBusiness({plz:'5066', stnr:'abc', ustid:'DE12'});
+  assert.equal(C.validateBusiness(bad).length, 3);
+  assert.deepEqual(C.validateBusiness(C.normBusiness({stnr:'214/5678/1234'})), []);
+});
+
+test('E-Bon trägt den Kopf des Betriebs', () => {
+  const r = C.reduce(C.seedEvents()).receipts[0];
+  const o = C.ebonDecode(C.ebonEncode(r, {business:C.normBusiness({name:'Foyer', strasse:'A 1', plz:'12345', ort:'B', fuss:'Danke!'})}));
+  assert.deepEqual(o.bz, ['Foyer', 'A 1', '12345 B']);
+  assert.deepEqual(C.ebonDecode(C.ebonEncode(r, {business:C.normBusiness({name:'F', stnr:'214/5678/1234'})})).bz, ['F', 'St.-Nr. 214/5678/1234']);
+  assert.equal(o.bf, 'Danke!');
+});

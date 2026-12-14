@@ -180,7 +180,7 @@ function mulberry32(a){ return function(){ a |= 0; a = a + 0x6D2B79F5 | 0; let t
    - Belege sind von Natur aus nur anhängbar, nie änderbar (GoBD-freundlich) */
 const SCHEMA = 3;
 // App-Version: steht im Tab „Abend“ und wird dem Server gemeldet (Support: welches Tablet hat welchen Stand?)
-const APP_VERSION = '2026.12.14d';
+const APP_VERSION = '2026.12.14e';
 // Jede Kasse zählt ihre eigenen Belegnummern. Dadurch gibt es offline keine Kollision zwischen Tablets.
 const DEVCODE = {wn1:'WN1', wn2:'WN2', kerle:'KER', kaffee:'KAF'};
 const receiptId = (dev, n) => DEVCODE[dev] + '-' + n;
@@ -286,6 +286,39 @@ function reduce(events, baseCounters, onSkip){
   return st;
 }
 
+/* ================= Betriebsdaten ================= */
+// Pflicht auf jedem Beleg (KassenSichV § 6): Name und Anschrift. Steuernummer bzw. USt-IdNr. sind für Kleinbetragsrechnungen
+// bis 250 € nicht nötig, gehören aber in den DSFinV-K-Export. Die Leitung pflegt sie in der Verwaltung.
+const BUSINESS_FIELDS = ['name', 'strasse', 'plz', 'ort', 'telefon', 'stnr', 'ustid', 'fuss'];
+const BUSINESS_DEFAULT = {name:'Foyer-Gastronomie'};
+function normBusiness(b){
+  const o = {};
+  BUSINESS_FIELDS.forEach(k => { o[k] = String((b && b[k]) || '').replace(/\s+/g, ' ').trim(); });
+  o.ustid = o.ustid.replace(/\s/g, '').toUpperCase();
+  if(!o.name) o.name = BUSINESS_DEFAULT.name;
+  return o;
+}
+function validateBusiness(b){
+  const e = [];
+  if(!b.name || b.name.length > 60) e.push('Name des Betriebs: 1 bis 60 Zeichen');
+  if(b.strasse.length > 60) e.push('Straße: höchstens 60 Zeichen');
+  if(b.plz && !/^\d{5}$/.test(b.plz)) e.push('PLZ: fünf Ziffern');
+  if(b.ort.length > 40) e.push('Ort: höchstens 40 Zeichen');
+  if(b.telefon.length > 30) e.push('Telefon: höchstens 30 Zeichen');
+  if(b.stnr && !/^[0-9][0-9 \/]{8,18}[0-9]$/.test(b.stnr)) e.push('Steuernummer: Ziffern, Leerzeichen oder /, z. B. 30/123/45678');
+  if(b.ustid && !/^DE\d{9}$/.test(b.ustid)) e.push('USt-IdNr.: DE und neun Ziffern');
+  if(b.fuss.length > 120) e.push('Fußzeile: höchstens 120 Zeichen');
+  return e;
+}
+// Reicht es für den Beleg? (Name und vollständige Anschrift)
+const businessComplete = b => !!(b && b.name && b.strasse && b.plz && b.ort);
+// Steuerzeile: USt-IdNr. vor Steuernummer, nur wenn angegeben
+const businessTaxLine = b => b.ustid ? 'USt-IdNr. ' + b.ustid : b.stnr ? 'St.-Nr. ' + b.stnr : '';
+// Kopfzeilen für Beleg und E-Bon
+function businessLines(b){
+  return [b.name, b.strasse, [b.plz, b.ort].filter(Boolean).join(' '), b.telefon ? 'Tel. ' + b.telefon : ''].filter(Boolean);
+}
+
 /* ================= TSE-Daten am Beleg ================= */
 // Vorgangsdaten nach DSFinV-K („Kassenbeleg-V1“): Bruttobeträge je Steuersatz und Zahlungen.
 // Reihenfolge der Sätze: 19 %, 7 %, 10,7 %, 5,5 %, 0 %. Personal/Künstler = Sachbezug ohne Zahlung.
@@ -314,7 +347,7 @@ function tseQrString(t, kasse){
 // Der ganze Beleg steckt im Link hinter „#“: der Teil wird vom Browser nie an einen Server geschickt.
 // Kompakt, damit der QR-Code noch gut scannbar bleibt.
 function ebonPack(r, extra){
-  const o = {v:1, nr:r.nr, ts:r.ts, k:r.kind, p:r.pay, t:r.total, dev:DEV[r.dev] ? DEV[r.dev].name : r.dev, dc:DEVCODE[r.dev] || r.dev, u:r.user,
+  const o = {v:1, bz:extra && extra.business ? [...businessLines(extra.business), businessTaxLine(extra.business)].filter(Boolean) : undefined, bf:extra && extra.business && extra.business.fuss || undefined, nr:r.nr, ts:r.ts, k:r.kind, p:r.pay, t:r.total, dev:DEV[r.dev] ? DEV[r.dev].name : r.dev, dc:DEVCODE[r.dev] || r.dev, u:r.user,
     l:r.lines.map(l => [l.qty, l.name, l.price, l.vat])};
   if(r.pay === 'bar' && r.kind !== 'storno'){ o.g = r.given; o.c = r.change; }
   if(r.stornoOf) o.so = r.stornoOf;
@@ -453,5 +486,5 @@ function seedEvents(){
   return out;
 }
 
-return {CATS, TAP, P, PM, SUM_ORDER, FAV, USERS, DEV, STATION, DRAWER, PAYNAME, DENOMS, EUR, NUM, esc, hm, hms, sum, lineName, isMulti, placeLabel, placeShort, areaOf, placeSort, prepOf, oStatus, ST_LABEL, mulberry32, SCHEMA, DEVCODE, receiptId, uid, initialState, findOrder, REDUCE, evOrder, reduce, seedEvents, APP_VERSION, lateFor, tseProcess, tseQrData, tseQrString, ebonPack, ebonEncode, ebonDecode, ebonTse, STATIONS, VATS, BUILTIN, setProducts, prod, assortmentFor, favsFor, validateProduct, newProductId, parseEuro, productDiff, drawerActive, dStats, vatSplit, dayStats};
+return {CATS, TAP, P, PM, SUM_ORDER, FAV, USERS, DEV, STATION, DRAWER, PAYNAME, DENOMS, EUR, NUM, esc, hm, hms, sum, lineName, isMulti, placeLabel, placeShort, areaOf, placeSort, prepOf, oStatus, ST_LABEL, mulberry32, SCHEMA, DEVCODE, receiptId, uid, initialState, findOrder, REDUCE, evOrder, reduce, seedEvents, APP_VERSION, lateFor, BUSINESS_FIELDS, normBusiness, validateBusiness, businessComplete, businessLines, businessTaxLine, tseProcess, tseQrData, tseQrString, ebonPack, ebonEncode, ebonDecode, ebonTse, STATIONS, VATS, BUILTIN, setProducts, prod, assortmentFor, favsFor, validateProduct, newProductId, parseEuro, productDiff, drawerActive, dStats, vatSplit, dayStats};
 });

@@ -140,6 +140,15 @@ Jeder Verkauf und jedes Storno wird direkt nach dem Buchen signiert. Die Signatu
 - **Drucken:** „Drucken“ im Beleg druckt nur den Bon (80-mm-Breite). Ein Bondrucker muss dafür als
   Drucker am Tablet eingerichtet sein.
 
+## Betriebsdaten
+
+Name und Anschrift des Betriebs sind auf jedem Beleg Pflicht. Die Leitung trägt sie unter **Verwaltung → Betrieb**
+ein (im Büro: Reiter „Betrieb“): Name, Straße, PLZ, Ort, freiwillig Telefon, Steuernummer bzw. USt-IdNr. und
+eine Fußzeile. Gespeichert wird mit PIN auf dem Server (`pinkus_business_save`), jede Änderung steht im
+Protokoll „Letzte Änderungen“. Die Kassen holen die Daten mit der Getränkekarte und drucken sie auf Beleg,
+Z-Bon und E-Bon; der DSFinV-K-Export nimmt sie ebenfalls. Solange Name und Anschrift fehlen, zeigt die
+Verwaltung einen Hinweis.
+
 ## Auswertungen und Export
 
 Nur für die Leitung: am Tablet unter **Verwaltung → Auswertungen**, im Büro als eigener Reiter.
@@ -152,8 +161,6 @@ Nur für die Leitung: am Tablet unter **Verwaltung → Auswertungen**, im Büro 
 - **Export:** Belege (eine Zeile je Position), Abende und Getränke als CSV für Excel und Steuerberatung;
   **DSFinV-K (ZIP)** als Vorschau nach dem Aufbau der Finanzverwaltung. Nicht amtlich geprüft: den verbindlichen
   DSFinV-K-Export liefert später die zertifizierte Cloud-TSE.
-- **Betriebsdaten fehlen noch:** Name, Anschrift und Steuernummer des Betriebs stehen bisher nicht in der App
-  (Beleg-Kopf zeigt „Foyer-Gastronomie“). Auf Belegen sind Name und Anschrift Pflicht.
 
 ## Nach einem App-Update
 
