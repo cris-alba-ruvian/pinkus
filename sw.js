@@ -1,10 +1,12 @@
 /* Pinkus Service Worker: die Kasse startet auch ohne WLAN.
-   - App-Seite: Netz zuerst (max. 3 s), sonst die gespeicherte Version. Online gibt es so immer die neueste App.
+   - App-Seite und App-Code (js/): Netz zuerst (max. 3 s), sonst die gespeicherte Version. Online gibt es so immer
+     die neueste App, und Seite und Code passen zueinander (kein alter Code zu neuer Seite).
    - Icons/Manifest/Web-Schriften: aus dem Cache, im Hintergrund nichts nachladen.
    Buchungsdaten liegen NICHT hier, sondern in IndexedDB (siehe pinkus.html). */
-const CACHE = 'pinkus-shell-v2';
+const CACHE = 'pinkus-shell-v3';
 const SHELL = [
   './pinkus.html',
+  './js/core.js',
   './manifest.webmanifest',
   './icons/pinkus-icon.svg',
   './icons/pinkus-icon-180.png',
@@ -36,7 +38,7 @@ async function networkFirst(req){
   try {
     return await Promise.race([net, timeout(3000)]);
   } catch(err){
-    const hit = await cache.match(req, {ignoreSearch:true}) || await cache.match('./pinkus.html');
+    const hit = await cache.match(req, {ignoreSearch:true}) || (req.mode === 'navigate' ? await cache.match('./pinkus.html') : null);
     if(hit) return hit;
     return net; // nichts im Cache: auf das Netz warten
   }
@@ -55,7 +57,7 @@ self.addEventListener('fetch', e => {
   const req = e.request;
   if(req.method !== 'GET') return;
   const url = new URL(req.url);
-  if(req.mode === 'navigate' || (url.origin === location.origin && url.pathname.endsWith('.html'))){
+  if(req.mode === 'navigate' || (url.origin === location.origin && (url.pathname.endsWith('.html') || url.pathname.endsWith('.js')) && !url.pathname.endsWith('/sw.js'))){
     e.respondWith(networkFirst(req));
     return;
   }

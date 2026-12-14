@@ -1,0 +1,217 @@
+// Automatische Tests für den Rechenkern (js/core.js). Ausführen: npm test
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const C = require('../js/core.js');
+
+// ---------- Hilfen zum Bauen von Ereignissen ----------
+let clock = 1765738800000, idn = 0;
+const ev = (type, dev, data, extra) => ({id:'ev' + String(++idn).padStart(6, '0'), type, dev, user:'Test', ts:++clock, src:'test', seq:null, data, ...extra});
+const line = (pid, qty) => { const p = C.PM[pid]; return {pid, name:p.name, variant:null, qty, price:p.price, vat:p.vat}; };
+const sale = (dev, n, lines, pay, extra) => {
+  const total = lines.reduce((s, l) => s + l.qty * l.price, 0);
+  const d = {n, drawer:C.DEV[dev].drawer, pay:pay || 'bar', kind:'sale', lines, total, ...extra};
+  if(d.pay === 'bar'){ d.given = d.given || total; d.change = d.given - total; }
+  return ev('sale', dev, d);
+};
+const storno = (dev, n, of, orig) => ev('storno', dev, {n, of, drawer:orig.data.drawer, pay:orig.data.pay,
+  lines:orig.data.lines.map(l => ({...l, qty:-l.qty})), total:-orig.data.total});
+// Server-Reihenfolge simulieren: Nummern in der gegebenen Reihenfolge vergeben
+const seq = list => list.map((e, i) => ({...e, seq:i + 1}));
+const shuffle = (arr, seed) => { const R = C.mulberry32(seed), a = arr.slice(); for(let i = a.length - 1; i > 0; i--){ const j = Math.floor(R() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
+// ---------- Belege ----------
+test('Verkauf erzeugt Beleg mit Kassennummer und Rückgeld', () => {
+  const S = C.reduce([sale('wn1', 1001, [line('pils03', 2)], 'bar', {given:1000})]);
+  assert.equal(S.receipts.length, 1);
+  const r = S.receipts[0];
+  assert.equal(r.nr, 'WN1-1001');
+  assert.equal(r.total, 700);
+  assert.equal(r.change, 300);
+  assert.equal(S.counters.wn1, 1001);
+  assert.equal(S.conflicts, 0);
+});
+
+test('Belegnummern zählen pro Kasse, auch über die Basis vom Server', () => {
+  const S = C.reduce([sale('kerle', 1201, [line('cola', 1)])], {kerle:1200, wn1:1050});
+  assert.equal(S.counters.kerle, 1201);
+  assert.equal(S.counters.wn1, 1050);
+});
+
+test('Doppelte Belegnummer wird behalten und als Konflikt markiert', () => {
+  const S = C.reduce([sale('wn1', 1001, [line('cola', 1)]), sale('wn1', 1001, [line('espr', 1)])]);
+  assert.equal(S.receipts.length, 2);
+  assert.equal(S.receipts.filter(r => r.conflict === 'Nummer doppelt').length, 1);
+  assert.notEqual(S.receipts[0].nr, S.receipts[1].nr);
+  assert.equal(S.conflicts, 1);
+});
+
+test('Storno ist ein Gegenbeleg und hebt den Umsatz auf', () => {
+  const s = sale('wn2', 1001, [line('aperol', 2)], 'karte');
+  const S = C.reduce([s, storno('wn2', 1002, 'WN2-1001', s)]);
+  assert.equal(S.receipts.length, 2);
+  assert.equal(S.receipts[0].stornoBy, 'WN2-1002');
+  const ds = C.dayStats(S);
+  assert.equal(ds.gross, 0);
+  assert.equal(ds.stornoN, 1);
+  assert.equal(ds.stornoVal, 1500);
+  assert.deepEqual(ds.vat.map(v => v.gross), [0, 0]);
+});
+
+test('Zweites Storno desselben Belegs wird als Konflikt sichtbar', () => {
+  const s = sale('wn1', 1001, [line('rot', 1)]);
+  const S = C.reduce([s, storno('wn1', 1002, 'WN1-1001', s), storno('wn2', 1001, 'WN1-1001', s)]);
+  assert.equal(S.receipts.filter(r => r.conflict === 'schon storniert').length, 1);
+});
+
+test('Storno einer Pausenbestellung entfernt die Bestellung', () => {
+  const s = sale('wn1', 1001, [line('pils03', 1)], 'bar', {order:{place:'W3', name:'', lines:[{pid:'pils03', name:'Pils 0,3', variant:null, qty:1, prep:'whynot'}]}});
+  assert.equal(C.reduce([s]).orders.length, 1);
+  assert.equal(C.reduce([s, storno('wn1', 1002, 'WN1-1001', s)]).orders.length, 0);
+});
+
+// ---------- Pausenbestellungen ----------
+test('Derselbe Platz offline zweimal vergeben: beide bleiben, Konflikt angezeigt', () => {
+  const o = place => ({place, name:'', lines:[{pid:'cola', name:'Cola', variant:null, qty:1, prep:'whynot'}]});
+  const S = C.reduce([sale('wn1', 1001, [line('cola', 1)], 'bar', {order:o('W5')}), sale('wn2', 1001, [line('cola', 1)], 'bar', {order:o('W5')})]);
+  assert.equal(S.orders.length, 2);
+  assert.equal(S.orders.filter(x => x.conflict === 'Platz doppelt').length, 1);
+});
+
+test('Abholplätze dürfen mehrfach vergeben werden', () => {
+  const o = {place:'AW', name:'', lines:[{pid:'cola', name:'Cola', variant:null, qty:1, prep:'whynot'}]};
+  const S = C.reduce([sale('wn1', 1001, [line('cola', 1)], 'bar', {order:o}), sale('wn2', 1001, [line('cola', 1)], 'bar', {order:o})]);
+  assert.equal(S.conflicts, 0);
+});
+
+test('Abhaken setzt Zielzustand: zwei gleichzeitige Tipps heben sich nicht auf', () => {
+  const s = sale('wn1', 1001, [line('cola', 1)], 'bar', {order:{place:'W1', name:'', lines:[{pid:'cola', name:'Cola', variant:null, qty:1, prep:'whynot'}]}});
+  const S = C.reduce([s, ev('line', 'wn1', {order:'WN1-1001', i:0, done:true}), ev('line', 'wn2', {order:'WN1-1001', i:0, done:true})]);
+  assert.equal(S.orders[0].lines[0].done, true);
+});
+
+test('Kaffeebar schließt: offene Heißgetränke gehen an den Tresen', () => {
+  const s = sale('wn1', 1001, [line('capp', 1)], 'bar', {order:{place:'K2', name:'', lines:[{pid:'capp', name:'Cappuccino', variant:null, qty:1, prep:'kaffee'}]}});
+  const S = C.reduce([s, ev('setting', 'kaffee', {k:'kaffeeOpen', v:false})]);
+  assert.equal(S.orders[0].lines[0].prep, 'kerle');
+});
+
+// ---------- Kassetten und Abschluss ----------
+test('Soll-Bestand: Wechselgeld + Bar + Einlagen − Entnahmen', () => {
+  const S = C.reduce([
+    sale('kerle', 1001, [line('pils05', 2)], 'bar', {given:1000}),
+    sale('kerle', 1002, [line('pils05', 1)], 'karte'),
+    ev('drawerMove', 'kerle', {dk:'kerle', dir:'in', amt:2000, reason:'Wechselgeld'}),
+    ev('drawerMove', 'kerle', {dk:'kerle', dir:'out', amt:500, reason:'Einkauf'}),
+  ]);
+  const st = C.dStats(S, 'kerle');
+  assert.equal(st.bar, 980);
+  assert.equal(st.karte, 490);
+  assert.equal(st.soll, 10000 + 980 + 2000 - 500);
+});
+
+test('Mehrwertsteuer wird je Satz einmal gerundet', () => {
+  const S = C.reduce([sale('kaffee', 1001, [line('kbrez', 3), line('capp', 1)], 'karte')]);
+  const v = C.dayStats(S).vat;
+  const v19 = v.find(x => x.rate === 19), v7 = v.find(x => x.rate === 7);
+  assert.equal(v19.gross, 320);
+  assert.equal(v19.net, 269);           // 320 / 1,19 = 268,9…
+  assert.equal(v19.tax, 51);
+  assert.equal(v7.gross, 1050);
+  assert.equal(v7.net, 981);            // 1050 / 1,07 = 981,3…
+  assert.equal(v7.net + v7.tax, v7.gross);
+});
+
+test('Personal- und Künstlerversorgung zählt nicht zum Umsatz', () => {
+  const S = C.reduce([sale('kerle', 1001, [line('wasserm', 2)], 'kuenstler', {kind:'special'})]);
+  const ds = C.dayStats(S);
+  assert.equal(ds.gross, 0);
+  assert.equal(ds.specialN, 1);
+  assert.equal(ds.specialVal, 560);
+});
+
+test('Buchung, die erst nach dem Kassenabschluss ankommt, wird markiert', () => {
+  const S = C.reduce(seq([
+    sale('wn1', 1001, [line('cola', 1)]),
+    ev('drawerCount', 'wn1', {dk:'whynot', counted:15320}),
+    ev('drawerClose', 'wn1', {dk:'whynot'}),
+    sale('wn2', 1001, [line('pils03', 1)]),   // war offline und kommt jetzt erst an
+  ]));
+  const late = S.receipts.find(r => r.nr === 'WN2-1001');
+  assert.equal(late.late, 'nach Kassenabschluss');
+  assert.equal(S.late, 1);
+  assert.equal(S.conflicts, 1);
+  assert.equal(S.drawers.whynot.counted, 15320);
+});
+
+test('Späte Kassenbewegung lässt die Zählung stehen und wird markiert', () => {
+  const S = C.reduce(seq([
+    ev('drawerCount', 'kerle', {dk:'kerle', counted:10000}),
+    ev('drawerClose', 'kerle', {dk:'kerle'}),
+    ev('drawerMove', 'kerle', {dk:'kerle', dir:'out', amt:500, reason:'Einkauf'}),
+  ]));
+  assert.equal(S.drawers.kerle.counted, 10000);
+  assert.equal(S.drawers.kerle.moves[0].late, 'nach Kassenabschluss');
+  assert.equal(S.late, 1);
+});
+
+test('Z-Bon friert die Summen ein; Spätankömmlinge ändern ihn nicht', () => {
+  const before = [sale('kerle', 1001, [line('pils05', 1)])];
+  const snap = {ds:C.dayStats(C.reduce(before)), diff:{kerle:0}, at:1};
+  const S = C.reduce(seq([...before, ev('zClose', 'kerle', {snap}), sale('wn1', 1001, [line('rot', 1)])]));
+  assert.ok(S.zClosed);
+  assert.equal(S.zSnap.ds.gross, 490);
+  assert.equal(C.dayStats(S).gross, 490 + 550);
+  assert.equal(S.receipts.find(r => r.nr === 'WN1-1001').late, 'nach Tagesabschluss');
+});
+
+test('Neuer Abend: alles leer, Belegnummern laufen weiter', () => {
+  const S = C.reduce(seq([
+    sale('wn1', 1001, [line('cola', 1)]),
+    ev('zClose', 'wn1', {}),
+    ev('dayOpen', 'wn1', {}),
+    sale('wn1', 1002, [line('cola', 1)]),
+  ]));
+  assert.equal(S.receipts.length, 1);
+  assert.equal(S.receipts[0].nr, 'WN1-1002');
+  assert.equal(S.zClosed, null);
+  assert.equal(S.counters.wn1, 1002);
+});
+
+// ---------- Robustheit ----------
+test('Unbekannter Ereignistyp (neuere App) wird übersprungen', () => {
+  const S = C.reduce([ev('zukunft', 'wn1', {x:1}), sale('wn1', 1001, [line('cola', 1)])]);
+  assert.equal(S.receipts.length, 1);
+});
+
+test('Kaputtes Ereignis bricht nichts ab und wird gemeldet', () => {
+  const skipped = [];
+  const S = C.reduce([ev('drawerMove', 'wn1', {dk:'gibtsnicht', dir:'in', amt:1}), sale('wn1', 1001, [line('cola', 1)])], null, e => skipped.push(e.type));
+  assert.deepEqual(skipped, ['drawerMove']);
+  assert.equal(S.receipts.length, 1);
+});
+
+test('Alle Tablets kommen zum gleichen Stand, egal in welcher Reihenfolge Ereignisse eintreffen', () => {
+  const evs = C.seedEvents();
+  const ref = JSON.stringify(C.reduce(seq(evs)));
+  for(const seed of [1, 2, 3]){
+    // gleiche Server-Nummern, nur in anderer Reihenfolge angekommen
+    const S = C.reduce(shuffle(seq(evs), seed));
+    assert.equal(JSON.stringify(S), ref);
+  }
+});
+
+test('Ohne Server-Nummern zählt die Zeit', () => {
+  const a = sale('wn1', 1001, [line('cola', 1)]), b = sale('wn1', 1002, [line('espr', 1)]);
+  assert.deepEqual(C.reduce([b, a]).receipts.map(r => r.nr), ['WN1-1001', 'WN1-1002']);
+});
+
+test('Beispielabend ist in sich stimmig', () => {
+  const S = C.reduce(C.seedEvents());
+  assert.ok(S.receipts.length > 30);
+  assert.equal(S.conflicts, 0);
+  S.receipts.forEach(r => assert.equal(r.total, r.lines.reduce((s, l) => s + l.qty * l.price, 0), r.nr));
+  const ds = C.dayStats(S);
+  assert.equal(ds.bar + ds.karte, ds.gross);
+  assert.equal(ds.vat.reduce((s, v) => s + v.gross, 0), ds.gross);
+});

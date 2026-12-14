@@ -281,6 +281,85 @@ begin
     'version', (select coalesce(extract(epoch from max(updated_at)), 0)::text || ':' || count(*) from pinkus.staff));
 end $$;
 
+-- ---------- Gerätestatus (Abschluss über alle Kassen, Support) ----------
+-- Jedes Tablet meldet bei jedem Abgleich seine App-Version und wie viele Buchungen bei ihm noch warten.
+-- Vor Kassen- und Tagesabschluss fragt das Tablet, ob eine andere Kasse noch Buchungen hat oder nicht erreichbar ist.
+alter table pinkus.devices add column if not exists app_version text;
+alter table pinkus.devices add column if not exists pending integer not null default 0;
+alter table pinkus.devices add column if not exists status_at timestamptz;
+
+create or replace function public.pinkus_hello(p_token text, p_version text, p_pending integer)
+returns void
+language plpgsql security definer set search_path = '' as $$
+declare
+  d pinkus.devices;
+begin
+  d := pinkus.device_for(p_token);
+  update pinkus.devices
+     set app_version = left(coalesce(p_version, ''), 40), pending = greatest(coalesce(p_pending, 0), 0), status_at = now()
+   where id = d.id;
+end $$;
+
+-- Alle Tablets, die seit Beginn des laufenden Abends (sonst: in den letzten 18 Stunden) Kontakt hatten
+create or replace function public.pinkus_devices(p_token text)
+returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  d      pinkus.devices;
+  v_from timestamptz;
+begin
+  d := pinkus.device_for(p_token);
+  select max(received_at) into v_from from pinkus.events where type = 'dayOpen';
+  v_from := greatest(coalesce(v_from, now() - interval '18 hours'), now() - interval '18 hours');
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+             'kasse', x.kasse, 'name', x.name, 'me', x.id = d.id, 'pending', x.pending, 'version', x.app_version,
+             'seen', (extract(epoch from x.last_seen) * 1000)::bigint, 'now', (extract(epoch from now()) * 1000)::bigint)
+           order by x.kasse, x.name)
+      from pinkus.devices x
+     where x.active and x.last_seen >= v_from), '[]'::jsonb);
+end $$;
+
+-- ---------- Fehlerprotokoll der Tablets ----------
+-- Abstürze und Speicherfehler landen hier, damit Fehler auch ohne Anruf aus dem Foyer auffallen.
+-- Im SQL Editor: select * from pinkus.client_log order by id desc limit 50;
+create table if not exists pinkus.client_log (
+  id          bigint generated always as identity primary key,
+  device_id   uuid not null references pinkus.devices (id),
+  kasse       text not null,
+  ts          bigint not null,                        -- Gerätezeit in ms
+  kind        text not null,
+  msg         text not null,
+  stack       text,
+  app_version text,
+  count       integer not null default 1,
+  received_at timestamptz not null default now()
+);
+
+create or replace function public.pinkus_log(p_token text, p_entries jsonb)
+returns integer
+language plpgsql security definer set search_path = '' as $$
+declare
+  d pinkus.devices;
+  n integer;
+begin
+  d := pinkus.device_for(p_token);
+  if jsonb_typeof(p_entries) is distinct from 'array' or jsonb_array_length(p_entries) > 50 then
+    raise exception 'Ungültiges Protokoll' using errcode = '22023';
+  end if;
+  insert into pinkus.client_log (device_id, kasse, ts, kind, msg, stack, app_version, count)
+  select d.id, d.kasse,
+         case when coalesce(e ->> 'ts', '') ~ '^[0-9]{10,15}$' then (e ->> 'ts')::bigint else 0 end,
+         left(coalesce(e ->> 'kind', '?'), 20), left(coalesce(e ->> 'msg', ''), 500), left(e ->> 'stack', 2000),
+         left(e ->> 'v', 40),
+         case when coalesce(e ->> 'count', '') ~ '^[0-9]{1,6}$' then (e ->> 'count')::int else 1 end
+    from jsonb_array_elements(p_entries) e;
+  get diagnostics n = row_count;
+  -- Protokoll klein halten: nur die letzten 90 Tage
+  delete from pinkus.client_log where received_at < now() - interval '90 days';
+  return n;
+end $$;
+
 -- ---------- Prüfansicht ----------
 -- Doppelt vergebene Belegnummern (darf nie vorkommen). Im SQL Editor: select * from pinkus.receipt_number_conflicts;
 -- Bewusst keine Sperre per Unique-Index: ein gedruckter Beleg muss gespeichert werden, ein Konflikt wird geprüft.
@@ -302,6 +381,12 @@ grant execute on function public.pinkus_pair(text, text, text) to anon, authenti
 grant execute on function public.pinkus_push(text, jsonb) to anon, authenticated;
 grant execute on function public.pinkus_pull(text, bigint, integer) to anon, authenticated;
 grant execute on function public.pinkus_staff(text) to anon, authenticated;
+revoke execute on function public.pinkus_hello(text, text, integer) from public;
+revoke execute on function public.pinkus_devices(text) from public;
+revoke execute on function public.pinkus_log(text, jsonb) from public;
+grant execute on function public.pinkus_hello(text, text, integer) to anon, authenticated;
+grant execute on function public.pinkus_devices(text) to anon, authenticated;
+grant execute on function public.pinkus_log(text, jsonb) to anon, authenticated;
 
 -- =====================================================================
 -- Nach dem Ausführen einmalig den Kopplungscode setzen (mind. 8 Zeichen):

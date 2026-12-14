@@ -3,3 +3,6 @@
 supabase
 *.backup-*.html
 skills-lock.json
+tests
+package.json
+.github

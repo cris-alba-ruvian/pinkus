@@ -92,12 +92,22 @@ Danach ist das Tablet fest dieser Kasse zugeordnet. Oben rechts steht dann „Li
   `update pinkus.devices set active = false where name = 'iPad Kerle';`
 - **Doppelte Belegnummern prüfen** (sollte immer leer sein):
   `select * from pinkus.receipt_number_conflicts;`
-- **Gekoppelte Geräte ansehen:**
-  `select name, kasse, active, last_seen from pinkus.devices order by last_seen desc;`
+- **Gekoppelte Geräte ansehen** (mit App-Version und wartenden Buchungen):
+  `select name, kasse, active, last_seen, app_version, pending from pinkus.devices order by last_seen desc;`
+- **Fehlerprotokoll der Tablets** (Abstürze, Speicher- und Serverfehler, 90 Tage):
+  `select received_at, kasse, app_version, kind, msg, count from pinkus.client_log order by id desc limit 50;`
+- **Kassen- und Tagesabschluss:** Vor dem Abschluss fragt das Tablet den Server, ob ein anderes Tablet
+  derselben Kasse (beim Tagesabschluss: aller Kassen) noch Ungesendetes hat oder seit über 2 Minuten nicht
+  erreichbar ist. Dann erscheint eine Warnung; abschließen geht trotzdem. Buchungen, die erst danach ankommen,
+  bleiben erhalten, werden markiert und im Tab „Abend“ gemeldet. Der Z-Bon behält seine Summen.
+
+## Nach einem App-Update
+
+Wenn sich `schema.sql` geändert hat, die Datei einmal komplett im SQL Editor ausführen (wiederholbar,
+Buchungen bleiben erhalten). Solange das nicht passiert ist, läuft die Kasse wie bisher, nur ohne
+Gerätestatus und Fehlerprotokoll auf dem Server.
 
 ## Noch nicht enthalten
 
-- **Tagesabschluss:** Er prüft bisher nur, ob das eigene Tablet alles gesendet hat,
-  nicht alle Tablets.
 - **TSE und DSFinV-K** (KassenSichV) fehlen noch.
   Vor echtem Verkauf an Gäste ist eine zertifizierte TSE Pflicht.

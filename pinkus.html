@@ -235,6 +235,11 @@ small,.t-sub,.eyebrow,.tag,.pill,.badge,.fine,.legend{letter-spacing:.01em}
 .field select{font:inherit;font-size:19px;background:var(--raise);color:var(--fg);border:0;border-radius:12px;padding:12px 16px;min-height:54px;width:100%}
 .syncline{display:flex;gap:6px 16px;flex-wrap:wrap;margin:8px 0 0;font-size:14px;color:var(--muted)}
 .syncline b{color:var(--fg);font-weight:600}
+.linkbtn{all:unset;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.warncard{box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--danger) 60%,transparent)}
+.peerlist,.loglist{margin:0;padding-left:20px;display:grid;gap:8px}
+.loglist{padding-left:0;list-style:none;font-size:14px}
+.loglist li{padding:8px 0;border-bottom:1px solid color-mix(in srgb,var(--fg) 10%,transparent);word-break:break-word}
 .tag{display:inline-flex;align-items:center;height:24px;padding:0 9px;border-radius:12px;font-size:12px;font-weight:600;background:var(--raise);color:var(--muted)}
 .tag.pause{background:color-mix(in srgb,var(--velvet) 55%,transparent);color:var(--on-velvet)}
 .tag.storno{background:color-mix(in srgb,var(--danger) 16%,transparent);color:var(--danger)}
@@ -593,253 +598,39 @@ small,.t-sub,.eyebrow,.tag,.pill,.badge,.fine,.legend{letter-spacing:.01em}
 <div id="modal" hidden></div>
 <div id="toast" aria-live="polite"></div>
 
+<script src="js/core.js"></script>
 <script>
 (function(){
 "use strict";
 
-/* ================= Stammdaten ================= */
-const CATS = [
-  {id:'fav', name:'Schnellwahl'},
-  {id:'bier', name:'Bier'},
-  {id:'wein', name:'Wein & Sekt'},
-  {id:'aperitif', name:'Aperitif'},
-  {id:'soft', name:'Alkoholfrei'},
-  {id:'heiss', name:'Heißgetränke'},
-  {id:'snack', name:'Snacks'},
-];
-const TAP = ['Glas kalt ausspülen','Schräg ansetzen und zu drei Vierteln füllen','Kurz setzen lassen, mit Schaumkrone bis zum Eichstrich auffüllen'];
-const P = [
-  {id:'pils03', cat:'bier', sum:'Gezapft', name:'Pils 0,3', sub:'vom Fass', price:350, glass:'pils', glassName:'Pilsglas 0,3 l', amount:'0,3 l (Eichstrich)', steps:TAP, allergens:'Gluten (Gerste)'},
-  {id:'pils05', cat:'bier', sum:'Gezapft', name:'Pils 0,5', sub:'vom Fass', price:490, glass:'willi', glassName:'Willibecher 0,5 l', amount:'0,5 l (Eichstrich)', steps:TAP, allergens:'Gluten (Gerste)'},
-  {id:'hemfl', cat:'bier', sum:'Flaschenbier', name:'Hemelinger', sub:'Flasche 0,33', price:350, glass:'bottle', glassName:'Flasche, Glas auf Wunsch', amount:'0,33 l', steps:['Gekühlt aus dem Kühlschrank','Öffnen und über den Tresen geben','Pilsglas nur auf Nachfrage dazu'], allergens:'Gluten (Gerste)'},
-  {id:'hemfn', cat:'bier', sum:'Flaschenbier', name:'Fast Nix 0,0', sub:'alkoholfrei', price:350, glass:'bottle', glassName:'Flasche, Glas auf Wunsch', amount:'0,33 l', steps:['Gekühlt aus dem Kühlschrank','Öffnen und über den Tresen geben','Pilsglas nur auf Nachfrage dazu'], allergens:'Gluten (Gerste)', note:'Alkoholfrei.'},
-  {id:'hefe', cat:'bier', sum:'Flaschenbier', name:'Hefeweizen', sub:'0,5', price:490, glass:'weizen', glassName:'Weizenglas 0,5 l', amount:'0,5 l', steps:['Glas kalt ausspülen','Flasche schräg und langsam einschenken','Rest in der Flasche schwenken und die Hefe obendrauf geben'], allergens:'Gluten (Weizen, Gerste)'},
-  {id:'hefe0', cat:'bier', sum:'Flaschenbier', name:'Hefe alkoholfrei', sub:'0,5', price:490, glass:'weizen', glassName:'Weizenglas 0,5 l', amount:'0,5 l', steps:['Glas kalt ausspülen','Flasche schräg und langsam einschenken','Rest in der Flasche schwenken und die Hefe obendrauf geben'], allergens:'Gluten (Weizen, Gerste)', note:'Alkoholfrei.'},
-  {id:'rot', cat:'wein', sum:'Wein', name:'Rotwein', sub:'Merlot · 0,2', price:550, glass:'wein', glassName:'Rotweinglas', amount:'0,2 l (Eichstrich)', steps:['Bis zum Eichstrich 0,2 l einschenken','Nicht kühlen, Zimmertemperatur'], allergens:'Sulfite'},
-  {id:'weiss', cat:'wein', sum:'Wein', name:'Weißwein', sub:'Grauburgunder · 0,2', price:550, glass:'wein', glassName:'Weißweinglas', amount:'0,2 l (Eichstrich)', steps:['Gut gekühlt aus dem Kühlschrank','Bis zum Eichstrich 0,2 l einschenken'], allergens:'Sulfite'},
-  {id:'rose', cat:'wein', sum:'Wein', name:'Roséwein', sub:'0,2', price:550, glass:'wein', glassName:'Weißweinglas', amount:'0,2 l (Eichstrich)', steps:['Gut gekühlt aus dem Kühlschrank','Bis zum Eichstrich 0,2 l einschenken'], allergens:'Sulfite'},
-  {id:'pro01', cat:'wein', sum:'Prosecco', name:'Prosecco 0,1', sub:'Sektflöte', price:400, glass:'flute', glassName:'Sektflöte', amount:'0,1 l', steps:['Gut gekühlt','Langsam einschenken, damit nichts überschäumt'], allergens:'Sulfite'},
-  {id:'pro02', cat:'wein', sum:'Prosecco', name:'Prosecco 0,2', sub:'auf Eis', price:750, glass:'ballon', glassName:'Weinglas mit Eis', amount:'0,2 l', steps:['Glas mit Eis füllen','0,2 l Prosecco langsam darübergießen'], allergens:'Sulfite'},
-  {id:'aperol', cat:'aperitif', sum:'Aperitif', name:'Aperol Spritz', sub:'auf Eis', price:750, glass:'ballon', glassName:'Ballonglas', amount:'ca. 0,2 l', steps:['Glas mit Eis füllen','9 cl Prosecco','6 cl Aperol','3 cl Soda, kurz umrühren'], garnish:'Orangenscheibe', allergens:'Sulfite'},
-  {id:'lillet', cat:'aperitif', sum:'Aperitif', name:'Lillet Wildberry', sub:'auf Eis', price:750, glass:'ballon', glassName:'Ballonglas', amount:'ca. 0,2 l', steps:['Glas mit Eis füllen','5 cl Lillet Blanc','10 cl Schweppes Wild Berry, kurz umrühren'], garnish:'Ein paar Beeren oder eine Gurkenscheibe', allergens:'Sulfite'},
-  {id:'cola', cat:'soft', sum:'Alkoholfrei', name:'Cola', sub:'0,33', price:320, glass:'tumbler', glassName:'Longdrinkglas mit Eis', amount:'0,33 l Flasche', steps:['Glas mit 2–3 Eiswürfeln','Flasche öffnen und dazustellen'], garnish:'Zitronenscheibe auf Wunsch', allergens:'keine', note:'Enthält Koffein.'},
-  {id:'colazero', cat:'soft', sum:'Alkoholfrei', name:'Cola Zero', sub:'0,33', price:320, glass:'tumbler', glassName:'Longdrinkglas mit Eis', amount:'0,33 l Flasche', steps:['Glas mit 2–3 Eiswürfeln','Flasche öffnen und dazustellen'], garnish:'Zitronenscheibe auf Wunsch', allergens:'keine', note:'Enthält Koffein, ohne Zucker.'},
-  {id:'anjola', cat:'soft', sum:'Alkoholfrei', name:'Anjola', sub:'0,33', price:350, glass:'tumbler', glassName:'Longdrinkglas mit Eis', amount:'0,33 l Flasche', steps:['Glas mit 2–3 Eiswürfeln','Flasche öffnen und dazustellen'], allergens:'keine'},
-  {id:'wasserm', cat:'soft', sum:'Alkoholfrei', name:'Wasser medium', sub:'0,25', price:280, glass:'tumbler', glassName:'Wasserglas', amount:'0,25 l Flasche', steps:['Flasche gekühlt öffnen','Glas dazu, Eis nur auf Wunsch'], allergens:'keine'},
-  {id:'wassers', cat:'soft', sum:'Alkoholfrei', name:'Wasser still', sub:'0,25', price:280, glass:'tumbler', glassName:'Wasserglas', amount:'0,25 l Flasche', steps:['Flasche gekühlt öffnen','Glas dazu, Eis nur auf Wunsch'], allergens:'keine'},
-  {id:'capp', cat:'heiss', sum:'Heißgetränke', name:'Cappuccino', sub:'', price:320, glass:'cup', glassName:'Cappuccinotasse mit Untertasse', amount:'ca. 180 ml', steps:['Espresso direkt in die vorgewärmte Tasse','Milch aufschäumen','Schaum aufgießen, Löffel auf die Untertasse'], allergens:'Milch'},
-  {id:'espr', cat:'heiss', sum:'Heißgetränke', name:'Espresso', sub:'', price:230, glass:'espresso', glassName:'Espressotasse mit Untertasse', amount:'ca. 25 ml', steps:['Tasse vorwärmen','Einfacher Bezug','Kleines Glas Wasser auf Wunsch'], allergens:'keine'},
-  {id:'latte', cat:'heiss', sum:'Heißgetränke', name:'Latte Macchiato', sub:'', price:380, glass:'latte', glassName:'Latte-Glas, langer Löffel', amount:'ca. 300 ml', steps:['Milch aufschäumen, Glas zu drei Vierteln füllen','Espresso langsam durch den Schaum gießen','Auf Untertasse mit langem Löffel'], allergens:'Milch'},
-  {id:'creme', cat:'heiss', sum:'Heißgetränke', name:'Café Crème', sub:'', price:290, glass:'cup', glassName:'Große Kaffeetasse mit Untertasse', amount:'ca. 200 ml', steps:['Café-Crème-Bezug direkt in die Tasse','Milch und Zucker dazustellen'], allergens:'Milch (Kännchen)'},
-  {id:'tee', cat:'heiss', sum:'Heißgetränke', name:'Tee', sub:'Sorte wählen', price:290, glass:'tea', glassName:'Teetasse mit Untertasse', amount:'ca. 250 ml', steps:['Teebeutel der gewählten Sorte in die Tasse','Mit heißem Wasser aufgießen','Untertasse für den Beutel, Zucker dazustellen'], allergens:'keine', variants:['Pfefferminz','Earl Grey','Grüner Tee','Kamille','Früchtetee','Rooibos']},
-  {id:'kbrez', cat:'snack', sum:'Snacks', name:'Käsebrezel', sub:'', price:350, vat:7, glass:'plate', glassName:'Serviette', amount:'1 Stück', steps:['Mit der Zange aus der Auslage nehmen','Auf einer Serviette über den Tresen geben'], allergens:'Gluten (Weizen), Milch'},
-  {id:'sbrez', cat:'snack', sum:'Snacks', name:'Salzbrezel', sub:'', price:250, vat:7, glass:'plate', glassName:'Serviette', amount:'1 Stück', steps:['Mit der Zange aus der Auslage nehmen','Auf einer Serviette über den Tresen geben'], allergens:'Gluten (Weizen)'},
-];
-P.forEach(p => { if(!p.vat) p.vat = 19; });
-const PM = Object.fromEntries(P.map(p => [p.id, p]));
-const SUM_ORDER = ['Gezapft','Flaschenbier','Wein','Prosecco','Aperitif','Alkoholfrei','Heißgetränke','Snacks'];
-const FAV = {
-  bar: ['pils03','pils05','aperol','pro01','weiss','rot','lillet','hefe','wasserm','cola','sbrez','kbrez'],
-  kaffee: ['capp','latte','espr','creme','tee','pro01','wasserm','cola','kbrez','sbrez'],
-};
-const USERS = ['Alex','Jana','Mo','Sam','Kim','Robin'];
-const DEV = {
-  wn1:{name:'Why Not · Kasse 1', short:'Why Not 1', station:'whynot', drawer:'whynot'},
-  wn2:{name:'Why Not · Kasse 2', short:'Why Not 2', station:'whynot', drawer:'whynot'},
-  kerle:{name:'Kerle', short:'Kerle', station:'kerle', drawer:'kerle'},
-  kaffee:{name:'Kaffeebar', short:'Kaffeebar', station:'kaffee', drawer:'kaffee'},
-};
-const STATION = {whynot:'Why Not', kerle:'Kerle', kaffee:'Kaffeebar'};
-const DRAWER = {
-  whynot:{name:'Why Not', sub:'Kasse 1 + 2'},
-  kerle:{name:'Kerle', sub:''},
-  kaffee:{name:'Kaffeebar', sub:''},
-};
-const PAYNAME = {bar:'Bar', karte:'Karte', personal:'Personal', kuenstler:'Künstler'};
-const DENOMS = [5000,2000,1000,500,200,100,50,20,10,5,2,1];
-
-/* ================= Hilfen ================= */
-const EUR = c => (c/100).toLocaleString('de-DE',{style:'currency',currency:'EUR'});
-const NUM = c => (c/100).toLocaleString('de-DE',{minimumFractionDigits:2,maximumFractionDigits:2});
-const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
-const hm = ts => new Date(ts).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'});
-const hms = ts => new Date(ts).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
-const sum = (arr, f) => arr.reduce((s, x) => s + f(x), 0);
-const lineName = (p, variant) => variant ? `${p.name} · ${variant}` : p.name;
-const isMulti = pl => pl === 'AW' || pl === 'AK';
-const placeLabel = pl => pl === 'AW' ? 'Abholung Why Not' : pl === 'AK' ? 'Abholung Kerle' : pl;
-const placeShort = pl => pl === 'AW' || pl === 'AK' ? 'Abh.' : pl;
-const areaOf = pl => (pl[0] === 'K' || pl === 'AK') ? 'kerle' : 'whynot';
-const placeSort = pl => pl[0] === 'W' ? +pl.slice(1) : pl[0] === 'K' ? 100 + +pl.slice(1) : 200;
-function prepOf(p, place, ev){ return (p.cat === 'heiss' && ev.kaffeeOpen) ? 'kaffee' : areaOf(place); }
-function oStatus(o){ return o.served ? 'served' : o.lines.every(l => l.done) ? 'ready' : 'paid'; }
-const ST_LABEL = {paid:'Offen', ready:'Fertig', served:'Auf dem Tisch'};
-
-function mulberry32(a){ return function(){ a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
-
-/* ================= Ereignisse ================= */
-/* Die Kasse speichert keinen Gesamtstand mehr, sondern unveränderliche Ereignisse („Beleg gebucht“, „Zeile abgehakt“ …).
-   Der sichtbare Stand S wird daraus berechnet (reduce). Vorteile:
-   - offline weiterbuchen: neue Ereignisse warten lokal, bis der Server sie bekommt (Schritt 3)
-   - Abgleich ist nur noch „Ereignisse austauschen“; jedes Gerät berechnet denselben Stand
-   - Belege sind von Natur aus nur anhängbar, nie änderbar (GoBD-freundlich) */
-const SCHEMA = 3;
-// Jede Kasse zählt ihre eigenen Belegnummern. Dadurch gibt es offline keine Kollision zwischen Tablets.
-const DEVCODE = {wn1:'WN1', wn2:'WN2', kerle:'KER', kaffee:'KAF'};
-const receiptId = (dev, n) => DEVCODE[dev] + '-' + n;
-const uid = () => (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
-
-function initialState(){
-  return {
-    v:SCHEMA, receipts:[], orders:[], counters:{}, conflicts:0,
-    ev:{start:'19:30', pause:'20:45', kaffeeOpen:true, kerleSlots:10},
-    drawers:{
-      whynot:{float:15000, moves:[], counted:null, closed:null},
-      kerle:{float:10000, moves:[], counted:null, closed:null},
-      kaffee:{float:8000, moves:[], counted:null, closed:null},
-    },
-    zClosed:null,
-  };
+// Kern nicht geladen (z. B. halber Download): klare Meldung statt leerem Bildschirm
+if(!window.PinkusCore){
+  document.getElementById('app').innerHTML = '<p style="padding:24px;font:16px system-ui">Die Kasse konnte nicht vollständig laden. Bitte die Seite neu laden. Gebuchtes ist sicher auf diesem Gerät gespeichert.</p>';
+  return;
 }
 
-const findOrder = (S, id) => S.orders.find(o => o.id === id);
-// Jede Funktion wendet genau ein Ereignis an. Ereignisse sind selbsterklärend (enthalten alle Beträge),
-// damit sie auf jedem Gerät zum gleichen Ergebnis führen, egal wann sie dort ankommen.
-const REDUCE = {
-  sale(S, e, d){
-    const r = {nr:receiptId(e.dev, d.n), n:d.n, ts:e.ts, dev:e.dev, drawer:d.drawer, user:e.user, lines:d.lines, total:d.total, pay:d.pay, kind:d.kind};
-    if(d.pay === 'bar'){ r.given = d.given; r.change = d.change; }
-    // Gleiche Nummer zweimal (zwei Geräte als dieselbe Kasse angemeldet): nichts verwerfen, sichtbar markieren
-    if(S.receipts.some(x => x.nr === r.nr)){ r.nr += '·' + e.id.slice(0, 4); r.conflict = 'Nummer doppelt'; }
-    if(d.order){
-      const o = {id:r.nr, nr:r.nr, place:d.order.place, name:d.order.name, ts:e.ts, dev:e.dev, receiptNr:r.nr,
-        lines:d.order.lines.map(l => ({...l, done:false})), served:false};
-      // Offline können zwei Kassen denselben Platz vergeben. Bezahlt ist bezahlt: beide behalten, Konflikt anzeigen.
-      if(!isMulti(o.place) && S.orders.some(x => x.place === o.place)) o.conflict = 'Platz doppelt';
-      S.orders.push(o); r.orderId = o.id;
-    }
-    S.receipts.push(r);
-  },
-  storno(S, e, d){
-    const r = {nr:receiptId(e.dev, d.n), n:d.n, ts:e.ts, dev:e.dev, drawer:d.drawer, user:e.user, lines:d.lines, total:d.total, pay:d.pay,
-      kind:'storno', stornoOf:d.of, given:d.total, change:0};
-    if(S.receipts.some(x => x.nr === r.nr)){ r.nr += '·' + e.id.slice(0, 4); r.conflict = 'Nummer doppelt'; }
-    const orig = S.receipts.find(x => x.nr === d.of);
-    if(orig && !orig.stornoBy){ orig.stornoBy = r.nr; if(orig.orderId) S.orders = S.orders.filter(o => o.id !== orig.orderId); }
-    else r.conflict = 'schon storniert';
-    S.receipts.push(r);
-  },
-  // Abhaken setzt einen Zielzustand statt umzuschalten: zwei gleichzeitige Tipps heben sich nicht auf
-  line(S, e, d){ const o = findOrder(S, d.order), l = o && o.lines[d.i]; if(!l) return; l.done = d.done; if(!d.done) o.served = false; },
-  allDone(S, e, d){ const o = findOrder(S, d.order); if(o) o.lines.forEach(l => { if(d.f === 'alle' || l.prep === d.f) l.done = true; }); },
-  served(S, e, d){
-    const o = findOrder(S, d.order); if(!o) return;
-    if(d.served){ o.lines.forEach(l => l.done = true); o.served = true; o.servedTs = e.ts; } else o.served = false;
-  },
-  setting(S, e, d){
-    S.ev[d.k] = d.v;
-    // offene Heißgetränke neu verteilen, wenn die Kaffeebar auf- oder zumacht
-    if(d.k === 'kaffeeOpen') S.orders.forEach(o => o.lines.forEach(l => { if(!l.done) l.prep = prepOf(PM[l.pid], o.place, S.ev); }));
-  },
-  drawerMove(S, e, d){ const dr = S.drawers[d.dk]; dr.moves.push({dir:d.dir, amt:d.amt, reason:d.reason, ts:e.ts, user:e.user}); dr.counted = null; },
-  drawerCount(S, e, d){ S.drawers[d.dk].counted = d.counted; },
-  drawerClose(S, e, d){ const dr = S.drawers[d.dk]; if(!dr.closed) dr.closed = e.ts; },
-  zClose(S, e){ if(!S.zClosed) S.zClosed = e.ts; },
-  // „Neuer Abend“: Belege, Bestellungen und Kassetten starten leer; Belegnummern und Einstellungen laufen weiter
-  dayOpen(S, e){
-    const keep = {counters:S.counters, ev:S.ev, dayStart:e.ts};
-    Object.keys(S).forEach(k => delete S[k]);
-    Object.assign(S, initialState(), keep);
-  },
-};
-// Reihenfolge: zuerst was der Server schon nummeriert hat (seq), dann lokal Wartendes nach Zeit
-const evOrder = (a, b) => ((a.seq || Infinity) - (b.seq || Infinity)) || (a.ts - b.ts) || (a.id < b.id ? -1 : 1);
-function reduce(events, baseCounters){
-  const st = initialState();
-  if(baseCounters) Object.keys(baseCounters).forEach(k => { st.counters[k] = +baseCounters[k] || 1000; });
-  events.slice().sort(evOrder).forEach(e => {
-    const f = REDUCE[e.type];
-    if(!f) return; // unbekannte Ereignisse (neuere App-Version) überspringen statt abzustürzen
-    try { f(st, e, e.data || {}); } catch(err){ console.warn('Pinkus: Ereignis übersprungen', e, err); }
-    if(e.type === 'sale' || e.type === 'storno') st.counters[e.dev] = Math.max(st.counters[e.dev] || 1000, e.data.n);
-  });
-  st.conflicts = st.receipts.filter(r => r.conflict).length + st.orders.filter(o => o.conflict).length;
-  return st;
-}
+/* Stammdaten, Ereignisse und Berechnungen stehen in js/core.js (testbar ohne Browser) */
+const {CATS, TAP, P, PM, SUM_ORDER, FAV, USERS, DEV, STATION, DRAWER, PAYNAME, DENOMS, EUR, NUM, esc, hm, hms, sum, lineName, isMulti, placeLabel, placeShort, areaOf, placeSort, prepOf, oStatus, ST_LABEL, mulberry32, SCHEMA, DEVCODE, receiptId, uid, initialState, findOrder, REDUCE, evOrder, reduce, seedEvents} = window.PinkusCore;
+const C = window.PinkusCore, {vatSplit, APP_VERSION} = C;
 
-/* ================= Beispieldaten (als Ereignisse) ================= */
-function seedEvents(){
-  const R = mulberry32(20261023);
-  const pick = a => a[Math.floor(R() * a.length)];
-  const base = new Date(); base.setHours(0,0,0,0);
-  const at = (h, m) => base.getTime() + (h * 60 + m) * 60000;
-  const ev0 = initialState().ev;
-  const counter = {}, next = dev => (counter[dev] = (counter[dev] || 1000) + 1);
-  const out = [];
-  const mk = (type, dev, user, ts, data) => { const e = {id:uid(), type, dev, user, ts, data, src:'demo', seq:null}; out.push(e); return e; };
-  const sales = [];
-  const devs = ['wn1','wn1','wn2','wn2','kerle','kerle','kaffee'];
-  for(let i = 0; i < 34; i++){
-    const dev = pick(devs);
-    const pool = FAV[DEV[dev].station === 'kaffee' ? 'kaffee' : 'bar'];
-    const n = 1 + Math.floor(R() * 3);
-    const lines = [];
-    for(let j = 0; j < n; j++){
-      const pid = pick(pool), p = PM[pid];
-      const variant = p.variants ? pick(p.variants) : null;
-      const ex = lines.find(l => l.pid === pid && l.variant === variant);
-      if(ex) ex.qty++; else lines.push({pid, variant, qty: R() < .3 ? 2 : 1});
-    }
-    sales.push({t: at(18,30) + Math.floor(R() * 55 * 60) * 1000, dev, lines, pay: R() < .58 ? 'bar' : 'karte'});
-  }
-  const PO = [
-    ['W2','Brandt',[['pils03',2],['weiss',1],['sbrez',1]],'ready'],
-    ['W3','',[['aperol',2]],'ready'],
-    ['W5','Okafor',[['capp',2],['kbrez',2]],'part'],
-    ['W7','Meyer',[['pro01',4]],''],
-    ['W8','',[['pils05',1],['rot',1]],''],
-    ['W11','Sommer',[['aperol',1],['lillet',1],['wasserm',2]],''],
-    ['W12','',[['tee',1,'Pfefferminz'],['tee',1,'Earl Grey'],['latte',1]],''],
-    ['W15','Chor',[['pils03',4],['hefe',2],['cola',1]],''],
-    ['K1','',[['pils03',2]],'part'],
-    ['K2','Lange',[['weiss',2],['wassers',1]],''],
-    ['K4','',[['capp',1],['espr',1],['sbrez',2]],''],
-    ['K6','Yilmaz',[['pils05',2],['hemfn',1]],''],
-    ['AW','Petersen',[['aperol',2],['tee',1,'Kamille']],''],
-  ];
-  PO.forEach(([place, name, items, mode], i) => {
-    const dev = areaOf(place) === 'kerle' ? 'kerle' : (i % 2 ? 'wn2' : 'wn1');
-    sales.push({t: at(18,41) + i * 197000, dev, lines: items.map(([pid, qty, variant]) => ({pid, qty, variant: variant || null})), pay: i % 3 ? 'karte' : 'bar', place, name, mode});
-  });
-  sales.sort((a, b) => a.t - b.t);
-  let stornoDone = false;
-  sales.forEach((s, idx) => {
-    const lines = s.lines.map(l => { const p = PM[l.pid]; return {pid:l.pid, name:lineName(p, l.variant), variant:l.variant, qty:l.qty, price:p.price, vat:p.vat}; });
-    const total = sum(lines, l => l.qty * l.price);
-    const d = {n:next(s.dev), drawer:DEV[s.dev].drawer, pay:s.pay, kind:'sale', lines, total};
-    if(s.pay === 'bar'){
-      const opts = [Math.ceil(total / 100) * 100, Math.ceil(total / 500) * 500, Math.ceil(total / 1000) * 1000, 2000, 5000].filter(x => x >= total);
-      d.given = pick(opts); d.change = d.given - total;
-    }
-    if(s.place){
-      d.order = {place:s.place, name:s.name, lines: lines.map(l => ({pid:l.pid, name:l.name, variant:l.variant, qty:l.qty, prep:prepOf(PM[l.pid], s.place, ev0)}))};
-      lines.forEach(l => l.pause = true);
-    }
-    const user = pick(USERS);
-    mk('sale', s.dev, user, s.t, d);
-    const oid = receiptId(s.dev, d.n);
-    if(s.mode === 'ready') d.order.lines.forEach((l, i) => mk('line', s.dev, user, s.t + 60000 + i, {order:oid, i, done:true}));
-    if(s.mode === 'part') mk('line', s.dev, user, s.t + 60000, {order:oid, i:0, done:true});
-    // ein Storno, damit der Abschluss etwas zeigt
-    if(!stornoDone && !s.place && s.pay === 'bar' && idx > 10){
-      stornoDone = true;
-      mk('storno', s.dev, user, s.t + 90000, {n:next(s.dev), of:oid, drawer:d.drawer, pay:'bar', lines: lines.map(l => ({...l, qty:-l.qty})), total:-total});
-    }
-  });
-  // eine Künstlerversorgung
-  mk('sale', 'kerle', 'Mo', at(19,2), {n:next('kerle'), drawer:'kerle', pay:'kuenstler', kind:'special', lines:[{pid:'wasserm', name:'Wasser medium', variant:null, qty:2, price:280, vat:19}], total:560});
-  return out;
+/* ================= Fehlerprotokoll ================= */
+/* Abstürze, Speicherfehler und Server-Fehler werden auf dem Tablet gesammelt (max. 100) und beim nächsten
+   Abgleich an den Server geschickt (pinkus_log). Gleiche Meldungen kurz hintereinander werden nur gezählt. */
+const LOGKEY = 'pinkus-log';
+let LOG = (() => { try { const a = JSON.parse(localStorage.getItem(LOGKEY) || '[]'); return Array.isArray(a) ? a : []; } catch(e){ return []; } })();
+function saveLog(){ try { localStorage.setItem(LOGKEY, JSON.stringify(LOG)); } catch(e){} }
+function logErr(kind, msg, stack){
+  try {
+    msg = String(msg == null ? '' : msg).slice(0, 500);
+    const last = LOG[LOG.length - 1], now = Date.now();
+    if(last && last.kind === kind && last.msg === msg && now - last.ts < 60000 && !last.sent){ last.count = (last.count || 1) + 1; last.ts = now; }
+    else LOG.push({ts:now, kind, msg, stack: stack ? String(stack).slice(0, 2000) : null, v:APP_VERSION, count:1, sent:false});
+    if(LOG.length > 100) LOG = LOG.slice(-100);
+    saveLog();
+  } catch(e){}
 }
+window.addEventListener('error', e => logErr('fehler', e.message || 'Fehler', e.error && e.error.stack));
+window.addEventListener('unhandledrejection', e => { const r = e.reason; logErr('promise', r && r.message || r, r && r.stack); });
 
 /* ================= Speicher: IndexedDB ================= */
 /* Ereignisse liegen in IndexedDB (groß genug für eine ganze Spielzeit, übersteht Neustarts).
@@ -884,7 +675,8 @@ let lastTs = 0;
 const INSTALL = (() => { try { let id = localStorage.getItem('pinkus-installation'); if(!id){ id = uid(); localStorage.setItem('pinkus-installation', id); } return id; } catch(e){ return 'mem-' + uid(); } })();
 const bc = 'BroadcastChannel' in window ? new BroadcastChannel('pinkus') : null;
 
-function rebuild(){ S = reduce(EV, live() ? SY.counters : null); lastTs = EV.reduce((m, e) => Math.max(m, e.ts), lastTs); }
+const onSkip = (e, err) => logErr('ereignis', `Ereignis ${e.type} ${e.id} übersprungen: ${err && err.message}`, err && err.stack);
+function rebuild(){ S = reduce(EV, live() ? SY.counters : null, onSkip); lastTs = EV.reduce((m, e) => Math.max(m, e.ts), lastTs); }
 // Neues aus IndexedDB holen (andere Tabs haben evtl. gebucht). true, wenn sich etwas geändert hat.
 async function refresh(){
   if(memoryOnly || !IDB.db) return false;
@@ -908,6 +700,7 @@ function emit(type, build){
     try { if(!memoryOnly) await IDB.put(e); }
     catch(err){
       console.error('Pinkus: Buchung nicht gespeichert', err);
+      logErr('speicher', 'Buchung nicht gespeichert: ' + (err && err.message), err && err.stack);
       toast('Speichern fehlgeschlagen. Die Buchung wurde nicht ausgeführt.', 'warn');
       return {ok:false, err};
     }
@@ -972,6 +765,39 @@ async function rpc(cfg, fn, args){
     return body;
   } finally { clearTimeout(t); }
 }
+// Neuere Server-Funktionen: fehlen sie (Schema noch nicht eingespielt), läuft die Kasse wie bisher weiter
+const missingFn = err => err && (err.status === 404 || err.code === 'PGRST202');
+const NOFN = {};
+async function optRpc(fn, args){
+  if(NOFN[fn]) return undefined;
+  try { return await rpc(SY, fn, args); }
+  catch(err){ if(missingFn(err)){ NOFN[fn] = true; return undefined; } throw err; }
+}
+// Version und Warteschlange melden: die anderen Kassen sehen so vor dem Abschluss, ob hier noch etwas fehlt
+async function sayHello(){ try { await optRpc('pinkus_hello', {p_token:SY.token, p_version:APP_VERSION, p_pending:pendingCount()}); } catch(e){} }
+async function sendLog(){
+  const out = LOG.filter(x => !x.sent).slice(0, 50);
+  if(!out.length) return;
+  try {
+    const n = await optRpc('pinkus_log', {p_token:SY.token, p_entries:out.map(x => ({ts:x.ts, kind:x.kind, msg:x.msg, stack:x.stack, v:x.v, count:x.count}))});
+    if(n === undefined) return;
+    out.forEach(x => { x.sent = true; }); saveLog();
+  } catch(e){}
+}
+// Vor einem Abschluss: haben andere Tablets dieser Kassen noch Ungesendetes oder sind sie nicht erreichbar?
+// Liefert eine Liste von Problemen ([] = alles gut) oder null, wenn der Server das nicht beantworten kann.
+async function peerProblems(kassen){
+  if(!live()) return [];
+  let list;
+  try { list = await optRpc('pinkus_devices', {p_token:SY.token}); } catch(e){ return [{name:'Server', why:'nicht erreichbar: ' + (e.message || e)}]; }
+  if(!Array.isArray(list)) return null;
+  return list.filter(d => !d.me && kassen.includes(d.kasse)).map(d => {
+    const name = (d.name || 'Tablet') + ' · ' + DEV[d.kasse].short;
+    if(d.pending > 0) return {name, why: d.pending === 1 ? '1 Buchung noch nicht gesendet' : d.pending + ' Buchungen noch nicht gesendet'};
+    if(d.now - d.seen > 120000) return {name, why:'seit ' + hm(Date.now() - (d.now - d.seen)) + ' nicht erreichbar'};
+    return null;
+  }).filter(Boolean);
+}
 const strip = e => ({id:e.id, type:e.type, dev:e.dev, user:e.user, ts:e.ts, src:e.src, data:e.data});
 
 function scheduleSync(ms){
@@ -1004,12 +830,15 @@ async function syncNow(){
       if(!res.more) break;
     }
     try { await refreshStaff(); } catch(e){ console.warn('Pinkus: Personal nicht abgerufen', e.message); }
+    await sayHello();
+    await sendLog();
     SYNC.state = 'live'; SYNC.fails = 0; SYNC.last = Date.now(); SYNC.error = '';
   } catch(err){
     SYNC.fails++;
     SYNC.error = err.message || String(err);
     SYNC.state = (err.code === '28000' || err.status === 401) ? 'gesperrt' : 'offline';
     console.warn('Pinkus Sync:', SYNC.error);
+    if(err.status && err.status !== 401){ logErr('sync', `${err.status} ${SYNC.error}`); sayHello(); } // Server lehnt ab: kein reines Netzproblem
     if(SYNC.state === 'offline'){ clearTimeout(SYNC.timer); SYNC.timer = setTimeout(syncNow, Math.min(60000, 2000 * Math.pow(2, Math.min(SYNC.fails, 5)))); }
   } finally {
     SYNC.running = false;
@@ -1215,39 +1044,10 @@ function pauseInfo(){
   if(diff > -20) return 'Pause läuft';
   return `Pause war um ${S.ev.pause}`;
 }
-function drawerActive(dk){ return dk !== 'kaffee' || S.ev.kaffeeOpen || S.receipts.some(r => r.drawer === 'kaffee'); }
-function dStats(dk){
-  const rs = S.receipts.filter(r => r.drawer === dk);
-  const dr = S.drawers[dk];
-  const bar = sum(rs.filter(r => r.pay === 'bar'), r => r.total);
-  const karte = sum(rs.filter(r => r.pay === 'karte'), r => r.total);
-  const ins = sum(dr.moves.filter(m => m.dir === 'in'), m => m.amt);
-  const outs = sum(dr.moves.filter(m => m.dir === 'out'), m => m.amt);
-  const special = rs.filter(r => r.pay === 'personal' || r.pay === 'kuenstler');
-  return {n: rs.filter(r => r.kind === 'sale').length, bar, karte, ins, outs, soll: dr.float + bar + ins - outs,
-    specialN: special.filter(r => r.kind === 'special').length, specialVal: sum(special, r => r.total)};
-}
-function vatSplit(receipts){
-  const b = {19:0, 7:0};
-  receipts.forEach(r => r.lines.forEach(l => { b[l.vat] = (b[l.vat] || 0) + l.qty * l.price; }));
-  return Object.keys(b).sort((a, c) => c - a).map(rate => {
-    const gross = b[rate], net = Math.round(gross * 100 / (100 + +rate));
-    return {rate:+rate, gross, net, tax:gross - net};
-  });
-}
-function dayStats(){
-  const rev = S.receipts.filter(r => r.pay === 'bar' || r.pay === 'karte');
-  const storno = S.receipts.filter(r => r.kind === 'storno');
-  const special = S.receipts.filter(r => r.pay === 'personal' || r.pay === 'kuenstler');
-  return {
-    gross: sum(rev, r => r.total), vat: vatSplit(rev),
-    bar: sum(rev.filter(r => r.pay === 'bar'), r => r.total), karte: sum(rev.filter(r => r.pay === 'karte'), r => r.total),
-    byDrawer: Object.keys(DRAWER).map(dk => ({dk, total: sum(rev.filter(r => r.drawer === dk), r => r.total)})),
-    stornoN: storno.length, stornoVal: -sum(storno.filter(r => r.pay === 'bar' || r.pay === 'karte'), r => r.total),
-    specialN: special.filter(r => r.kind === 'special').length, specialVal: sum(special, r => r.total),
-    receipts: S.receipts.filter(r => r.kind === 'sale').length, pause: S.orders.length,
-  };
-}
+// Rechenkern steht in js/core.js; hier nur an den aktuellen Stand S gebunden
+const drawerActive = dk => C.drawerActive(S, dk);
+const dStats = dk => C.dStats(S, dk);
+const dayStats = () => C.dayStats(S);
 
 /* ================= Gläser (Info-Karte) ================= */
 const GLASS = {
@@ -1666,6 +1466,7 @@ function abendHTML(){
       <div class="sec-title"><h2>Kassenabschluss</h2></div>
       <div class="cards3">${drawers}</div>
     </div>
+    ${S.late ? `<div class="card warncard"><b>${S.late} Buchung${S.late === 1 ? '' : 'en'} nach dem Abschluss eingegangen</b><p class="muted" style="margin:4px 0 0">Ein Tablet war offline und hat nachträglich gesendet. Die Belege sind im Tab „Belege“ mit ⚠ markiert und gehören nicht zum gebuchten Abschluss. Bitte mit der Leitung klären (Kassenbestand, ggf. Nachbuchung am nächsten Abend).</p></div>` : ''}
     <div>
       <div class="sec-title"><h2>Tagesabschluss</h2></div>
       <div class="card">
@@ -1704,7 +1505,7 @@ function abendHTML(){
     </div>
     <div class="card" style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
       <div style="flex:1;min-width:220px"><b>${live() ? 'Dieses Gerät' : 'Prototyp'}</b><p class="muted" style="margin:2px 0 0">${live() ? 'Buchungen landen zuerst hier und gehen dann an den Server. Ohne Netz wird einfach weiter gebucht.' : 'Beispieldaten. In einem zweiten Tab eine andere Kasse wählen, dann gleicht sich der Tischplan live ab.'}${memoryOnly ? ' <b style="color:var(--warn)">Dieser Browser erlaubt keine Speicherung: Buchungen gehen beim Neuladen verloren.</b>' : ''}</p>
-        <p class="syncline"><span>Auf diesem Gerät: <b>${EV.length}</b> Ereignisse</span><span>Noch nicht beim Server: <b>${pendingCount()}</b>${live() ? '' : ' (Demo, wird nie gesendet)'}</span><span>Speicher: <b>${memoryOnly ? 'nur Arbeitsspeicher' : persisted ? 'dauerhaft' : 'kann vom Browser geräumt werden'}</b></span><span>Offline-Start: <b>${swState}</b></span>${S.conflicts ? `<span style="color:var(--danger)">Konflikte: <b style="color:inherit">${S.conflicts}</b></span>` : ''}</p></div>
+        <p class="syncline"><span>Auf diesem Gerät: <b>${EV.length}</b> Ereignisse</span><span>Noch nicht beim Server: <b>${pendingCount()}</b>${live() ? '' : ' (Demo, wird nie gesendet)'}</span><span>Speicher: <b>${memoryOnly ? 'nur Arbeitsspeicher' : persisted ? 'dauerhaft' : 'kann vom Browser geräumt werden'}</b></span><span>Offline-Start: <b>${swState}</b></span><span>Version: <b>${APP_VERSION}</b></span><span><button class="linkbtn" data-a="logShow">Fehlerprotokoll: <b>${LOG.length}</b></button></span>${S.conflicts ? `<span style="color:var(--danger)">Konflikte: <b style="color:inherit">${S.conflicts}</b></span>` : ''}</p></div>
       ${live() ? '' : '<button class="btn danger" data-a="resetAsk">Demo zurücksetzen</button>'}
       <div style="flex-basis:100%;display:flex;align-items:center;gap:12px;flex-wrap:wrap"><span class="muted">Hauptschrift testen</span><div class="chips">${UI_FONTS.map(([f]) => `<button class="chip ${U.font === f ? 'on' : ''}" data-a="font" data-v="${f}" style="font-family:'${f}',system-ui">${f}</button>`).join('')}</div></div>
     </div>
@@ -1919,6 +1720,17 @@ function modalHTML(){
     }
     case 'zbon':
       return sheet('Tagesabschluss (Z-Bon)', zPaper(), S.zClosed ? '' : `<button class="btn ghost" data-a="close">Abbrechen</button><button class="btn primary" data-a="zDo">Tagesabschluss buchen</button>`, 'narrow');
+    case 'peerWarn': {
+      const m = U.modal;
+      return sheet(`${m.what}: andere Kassen prüfen`, `<p style="margin:0 0 10px">Bevor abgeschlossen wird, sollten alle Tablets ihre Buchungen gesendet haben:</p>
+        <ul class="peerlist">${m.peers.map(p => `<li><b>${esc(p.name)}</b> · ${esc(p.why)}</li>`).join('')}</ul>
+        <p class="note">Am besten das Tablet einschalten, mit dem WLAN verbinden und kurz warten. Wird trotzdem abgeschlossen und kommen danach noch Buchungen an, bleiben sie erhalten und werden im Tab „Abend“ als nachträglich gemeldet.</p>`,
+        `<button class="btn ghost" data-a="close">Abbrechen</button><button class="btn danger" data-a="${m.go}" data-v="${esc(m.v)}">Trotzdem abschließen</button>`, 'narrow');
+    }
+    case 'log':
+      return sheet('Fehlerprotokoll', LOG.length ? `<p class="muted" style="margin:0 0 10px">Version ${APP_VERSION} · ${LOG.length} Einträge, die neuesten oben. Gesendete liegen auch auf dem Server.</p>
+        <ul class="loglist">${LOG.slice().reverse().slice(0, 30).map(x => `<li><span class="muted">${new Date(x.ts).toLocaleString('de-DE')} · ${esc(x.kind)}${x.count > 1 ? ' · ' + x.count + '×' : ''}${x.sent ? ' · gesendet' : ''}</span><br>${esc(x.msg)}</li>`).join('')}</ul>`
+        : `<p style="margin:0">Keine Fehler aufgezeichnet. Version ${APP_VERSION}.</p>`, `<button class="btn primary" data-a="close">Schließen</button>`, 'narrow');
     case 'pairAsk':
       return sheet('Tablet koppeln?', `<p style="margin:0 0 10px">Dieses Tablet bucht danach fest als <b>${DEV[U.pair.kasse].name}</b>.</p>
         <p class="note">Die Demo-Daten auf diesem Gerät werden gelöscht. Danach kommen alle Buchungen vom Server.</p>`,
@@ -1972,12 +1784,15 @@ function receiptPaper(r){
   </div>`;
 }
 function zPaper(){
-  const ds = dayStats();
+  // Gebuchter Z-Bon: eingefrorene Summen. Vorschau (noch nicht gebucht): aktueller Stand.
+  const snap = S.zClosed && S.zSnap, ds = snap ? snap.ds : dayStats();
+  const diffOf = dk => { if(snap) return snap.diff[dk]; const dr = S.drawers[dk]; return dr.counted == null ? null : dr.counted - dStats(dk).soll; };
+  const drs = snap ? Object.keys(snap.diff) : Object.keys(DRAWER).filter(drawerActive);
   return `<div class="paper">
     <div class="c hd">Z-BON · TAGESABSCHLUSS</div>
     <div class="c demo">DEMO · PROTOTYP</div>
     <hr>
-    <div class="r"><span>Datum</span><span>${new Date().toLocaleDateString('de-DE')}</span></div>
+    <div class="r"><span>Datum</span><span>${new Date(S.zClosed || Date.now()).toLocaleDateString('de-DE')}</span></div>
     <div class="r"><span>Z-Nummer</span><span>1</span></div>
     <div class="r"><span>Belege</span><span>${ds.receipts}</span></div>
     <hr>
@@ -1993,7 +1808,8 @@ function zPaper(){
     <div class="r"><span>Stornos (${ds.stornoN})</span><span>${NUM(ds.stornoVal)}</span></div>
     <div class="r"><span>Personal/Künstler (${ds.specialN})</span><span>${NUM(ds.specialVal)}</span></div>
     <div class="r"><span>Pausenbestellungen</span><span>${ds.pause}</span></div>
-    ${Object.keys(DRAWER).filter(drawerActive).map(dk => { const dr = S.drawers[dk], s = dStats(dk); return `<div class="r"><span>Kassette ${DRAWER[dk].name}</span><span>${dr.counted == null ? '–' : (dr.counted - s.soll === 0 ? '±0,00' : NUM(dr.counted - s.soll))}</span></div>`; }).join('')}
+    ${drs.map(dk => { const d = diffOf(dk); return `<div class="r"><span>Kassette ${DRAWER[dk].name}</span><span>${d == null ? '–' : (d === 0 ? '±0,00' : NUM(d))}</span></div>`; }).join('')}
+    ${S.zClosed && S.late ? `<hr><div class="c">${S.late} Buchung${S.late === 1 ? '' : 'en'} nach dem Abschluss eingegangen, nicht in diesem Z-Bon</div>` : ''}
   </div>`;
 }
 
@@ -2326,16 +2142,32 @@ const A = {
     render();
   },
   async closeDrawer(v){
-    const out = await act('drawerClose', S => { const dr = S.drawers[v]; return (dr.closed || dr.counted == null) ? {abort:'nicht gezählt'} : {dk:v}; });
-    if(out.ok) toast(`Kassenabschluss ${DRAWER[v].name} gebucht · Bericht gedruckt`, 'ok');
+    const [dk, force] = String(v).split('|');
+    // Teilen sich mehrere Tablets die Kassette (Why Not 1 + 2), muss auch das andere alles gesendet haben
+    if(!force && live()){
+      const peers = await peerProblems(Object.keys(DEV).filter(k => DEV[k].drawer === dk));
+      if(peers && peers.length){ U.modal = {type:'peerWarn', what:`Kassenabschluss ${DRAWER[dk].name}`, peers, go:'closeDrawer', v:dk + '|force'}; render(); return; }
+    }
+    const out = await act('drawerClose', S => { const dr = S.drawers[dk]; return (dr.closed || dr.counted == null) ? {abort:'nicht gezählt'} : {dk}; });
+    if(U.modal && U.modal.type === 'peerWarn'){ U.modal = null; render(); }
+    if(out.ok) toast(`Kassenabschluss ${DRAWER[dk].name} gebucht · Bericht gedruckt`, 'ok');
   },
   zbon(){ U.modal = {type:'zbon'}; render(); },
-  async zDo(){
+  logShow(){ U.modal = {type:'log'}; render(); },
+  async zDo(v){
+    if(v !== 'force' && live() && !pendingCount()){
+      const peers = await peerProblems(Object.keys(DEV));
+      if(peers && peers.length){ U.modal = {type:'peerWarn', what:'Tagesabschluss', peers, go:'zDo', v:'force'}; render(); return; }
+    }
     const out = await emit('zClose', S => {
       if(S.zClosed) return {abort:'schon'};
       if(live() && pendingCount()) return {abort:'unsynced'};
-      if(Object.keys(DRAWER).some(dk => drawerActive(dk) && !S.drawers[dk].closed)) return {abort:'offen'}; // erst alle Kassen
-      return {};
+      const active = Object.keys(DRAWER).filter(dk => C.drawerActive(S, dk));
+      if(active.some(dk => !S.drawers[dk].closed)) return {abort:'offen'}; // erst alle Kassen
+      // Summen einfrieren: der Z-Bon bleibt so, wie er gebucht wurde
+      const diff = {};
+      active.forEach(dk => { const dr = S.drawers[dk]; diff[dk] = dr.counted == null ? null : dr.counted - C.dStats(S, dk).soll; });
+      return {snap:{ds:C.dayStats(S), diff, at:Date.now()}};
     });
     U.modal = null; render();
     if(out.ok) toast('Tagesabschluss gebucht · Z-Bon gedruckt', 'ok');

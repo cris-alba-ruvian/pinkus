@@ -1,0 +1,8 @@
+{
+  "name": "pinkus",
+  "private": true,
+  "description": "Pinkus Foyerkasse",
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  }
+}
