@@ -57,6 +57,7 @@ alter table pinkus.events add constraint events_type_check check (type in ('sale
   'drawerMove', 'drawerCount', 'drawerClose', 'zClose', 'dayOpen', 'tse'));
 create index if not exists events_day_open on pinkus.events (seq) where type = 'dayOpen';
 create index if not exists events_receipts on pinkus.events (dev) where type in ('sale', 'storno');
+create index if not exists events_ts on pinkus.events (ts);   -- Auswertungen nach Zeitraum
 
 -- Belege sind unveränderlich (GoBD): kein UPDATE, kein DELETE auf Ereignisse
 create or replace function pinkus.forbid_change() returns trigger
@@ -508,6 +509,46 @@ select dev, (data ->> 'n')::int as n, count(*) as anzahl, array_agg(seq order by
  group by dev, (data ->> 'n')::int
 having count(*) > 1;
 
+-- ---------- Auswertungen (nur Leitung, mit PIN) ----------
+-- Die Tablets kennen nur den laufenden Abend. Für Auswertungen über Wochen und Monate holt die Leitung die
+-- Buchungen eines Zeitraums seitenweise (p_after = letzte seq der vorigen Seite). Gerechnet wird in der App.
+create or replace function public.pinkus_report_events(p_token text, p_user text, p_pin text, p_from bigint, p_to bigint,
+                                                       p_after bigint default 0, p_limit integer default 5000)
+returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  d       pinkus.devices;
+  st      pinkus.staff;
+  v_limit integer := least(greatest(coalesce(p_limit, 5000), 1), 5000);
+  v_rows  jsonb;
+  v_last  bigint;
+  v_n     integer;
+begin
+  d := pinkus.device_for(p_token);
+  select * into st from pinkus.staff where name = btrim(coalesce(p_user, '')) and active;
+  if not found or st.role <> 'leitung' then
+    perform pg_sleep(0.4);
+    raise exception 'Nur die Leitung darf Auswertungen abrufen' using errcode = '42501';
+  end if;
+  if pinkus.pbkdf2_sha256(coalesce(p_pin, ''), st.pin_salt, st.iterations) <> st.pin_hash then
+    perform pg_sleep(0.4);
+    raise exception 'PIN falsch' using errcode = '28P01';
+  end if;
+  if p_from is null or p_to is null or p_to <= p_from or p_to - p_from > 400::bigint * 86400000 then
+    raise exception 'Zeitraum ungültig (höchstens 400 Tage)' using errcode = '22023';
+  end if;
+
+  select coalesce(jsonb_agg(jsonb_build_object('id', id, 'type', type, 'dev', dev, 'user', usr, 'ts', ts,
+                                               'src', src, 'data', data, 'seq', seq) order by seq), '[]'::jsonb),
+         max(seq), count(*)
+    into v_rows, v_last, v_n
+    from (select * from pinkus.events
+           where ts >= p_from and ts < p_to and seq > coalesce(p_after, 0)
+             and type in ('sale', 'storno', 'tse', 'dayOpen', 'zClose', 'drawerClose')
+           order by seq limit v_limit) e;
+  return jsonb_build_object('events', v_rows, 'last', coalesce(v_last, p_after), 'more', v_n = v_limit);
+end $$;
+
 -- ---------- Rechte ----------
 revoke all on all tables in schema pinkus from public;
 revoke execute on all functions in schema pinkus from public;
@@ -531,6 +572,8 @@ revoke execute on function public.pinkus_products_save(text, text, text, jsonb) 
 grant execute on function public.pinkus_products(text) to anon, authenticated;
 grant execute on function public.pinkus_product_log(text, integer) to anon, authenticated;
 grant execute on function public.pinkus_products_save(text, text, text, jsonb) to anon, authenticated;
+revoke execute on function public.pinkus_report_events(text, text, text, bigint, bigint, bigint, integer) from public;
+grant execute on function public.pinkus_report_events(text, text, text, bigint, bigint, bigint, integer) to anon, authenticated;
 
 -- =====================================================================
 -- Nach dem Ausführen einmalig den Kopplungscode setzen (mind. 8 Zeichen):

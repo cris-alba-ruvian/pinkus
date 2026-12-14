@@ -356,6 +356,48 @@ small,.t-sub,.eyebrow,.tag,.pill,.badge,.fine,.legend{letter-spacing:.01em}
 .rrow.was-storno{opacity:.5}
 .rlist .empty{background:var(--panel)}
 
+/* ---------- Auswertungen ---------- */
+.adminseg{display:inline-flex;margin-bottom:18px}
+.rtool{flex-wrap:wrap;gap:10px}
+.rtool .seg{flex:0 1 auto}
+.rcustom{display:flex;align-items:center;gap:10px;flex-wrap:wrap;color:var(--muted)}
+.rcustom input{background:var(--raise);color:var(--fg);border:0;border-radius:10px;min-height:42px;padding:0 10px;font:inherit;color-scheme:dark}
+.rtiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.rtile{display:flex;flex-direction:column;gap:2px;padding:16px 18px}
+.rtile span{color:var(--muted);font-size:14px}
+.rtile b{font-size:28px;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.rtile small{color:var(--muted);font-variant-numeric:tabular-nums}
+.rhead{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.rhead b{color:var(--fg)}
+.rbars{--plot:180px}
+.rplot{position:relative;height:var(--plot);display:flex;align-items:flex-end;gap:2px;border-bottom:1px solid var(--line);margin-left:52px}
+.rgrid{position:absolute;left:0;right:0;border-top:1px dashed color-mix(in srgb,var(--line) 70%,transparent);pointer-events:none}
+.rgrid span{position:absolute;right:100%;margin-right:8px;transform:translateY(-50%);font-size:12px;color:var(--faint);white-space:nowrap;font-variant-numeric:tabular-nums}
+.rbar{flex:1;min-width:0;height:100%;position:relative;display:flex;align-items:flex-end;padding:0;background:none;border:0;cursor:pointer}
+.rbar::before{content:"";display:block;width:100%;height:var(--h);background:var(--accent);border-radius:4px 4px 0 0;opacity:.85;transition:opacity .15s}
+.rbar:hover::before,.rbar.on::before{opacity:1}
+.rbar.on::before{box-shadow:0 0 0 2px var(--panel),0 0 0 4px var(--fg)}
+.rbar .tip{display:none;position:absolute;bottom:calc(var(--h) + 8px);left:50%;transform:translateX(-50%);background:var(--raise2);color:var(--muted);border-radius:8px;padding:6px 10px;font-size:12px;white-space:nowrap;z-index:2;box-shadow:var(--shadow);pointer-events:none;text-align:left}
+.rbar .tip b{display:block;color:var(--fg);font-size:15px}
+.rbar:hover .tip,.rbar:focus-visible .tip{display:block}
+.rx{display:flex;gap:2px;margin-left:52px;margin-top:6px}
+.rx span{flex:1;min-width:0;font-size:11px;color:var(--faint);white-space:nowrap;overflow:visible}
+.srow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;margin:0 0 10px}
+.srow .sl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.srow .sl small{color:var(--faint);margin-left:4px}
+.srow .sv{font-variant-numeric:tabular-nums;font-weight:600;text-align:right}
+.srow .sb{grid-column:1/-1;height:6px;background:var(--raise);border-radius:3px;overflow:hidden}
+.srow .sb i{display:block;height:100%;background:var(--accent);border-radius:3px}
+.rsep{border:0;border-top:1px solid var(--line);margin:14px 0}
+.xbtns{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.rtable{display:grid;grid-template-columns:minmax(150px,1.6fr) repeat(6,minmax(70px,1fr));font-variant-numeric:tabular-nums;margin-top:10px}
+.rtable .rt-h,.rtable .rt-r{display:contents}
+.rtable .rt-h span{color:var(--muted);font-size:13px;padding:6px 8px;border-bottom:1px solid var(--line)}
+.rtable .rt-r span{padding:8px;border-bottom:1px solid color-mix(in srgb,var(--line) 50%,transparent)}
+.rtable .rt-r.on span{background:var(--raise)}
+.rtable span:not(:first-child){text-align:right}
+@media (max-width:700px){.rtable{grid-template-columns:minmax(120px,1.4fr) repeat(2,1fr)}.rtable span:nth-child(n+4){display:none}}
+
 /* ---------- Abend ---------- */
 .abend{display:flex;flex-direction:column;gap:28px;padding-bottom:24px}
 .sec-title{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-bottom:12px}
@@ -636,12 +678,14 @@ small,.t-sub,.eyebrow,.tag,.pill,.badge,.fine,.legend{letter-spacing:.01em}
 <script src="js/core.js"></script>
 <script src="js/qr.js"></script>
 <script src="js/tse.js"></script>
+<script src="js/report.js"></script>
+<script src="js/export.js"></script>
 <script>
 (function(){
 "use strict";
 
 // Kern nicht geladen (z. B. halber Download): klare Meldung statt leerem Bildschirm
-if(!window.PinkusCore || !window.PinkusQR || !window.PinkusTSE){
+if(!window.PinkusCore || !window.PinkusQR || !window.PinkusTSE || !window.PinkusReport || !window.PinkusExport){
   document.getElementById('app').innerHTML = '<p style="padding:24px;font:16px system-ui">Die Kasse konnte nicht vollständig laden. Bitte die Seite neu laden. Gebuchtes ist sicher auf diesem Gerät gespeichert.</p>';
   return;
 }
@@ -1101,7 +1145,7 @@ const DEVKEY = 'foyerkasse-geraet';
 let devInit = 'wn1';
 try { const d = localStorage.getItem(DEVKEY); if(d && DEV[d]) devInit = d; } catch(e){}
 if(SY && DEV[SY.kasse]) devInit = SY.kasse;
-const U = {dev:devInit, user:null, pinUser:null, pin:'', view:'kasse', cat:'fav', cart:[], mode:'now', pauseOn:false, place:null, placeName:'',
+const U = {rep:{preset:'monat', from:'', to:'', status:'idle', evs:null}, dev:devInit, user:null, pinUser:null, pin:'', view:'kasse', cat:'fav', cart:[], mode:'now', pauseOn:false, place:null, placeName:'',
   ptab:'plan', pfilter:null, bfilter:'dev', modal:null, popKey:null, bonOpen:false,
   pair:{url:'', key:'', code:'', kasse:devInit, name:''}, pairBusy:false, pinMsg:'', pinBusy:false};
 
@@ -1300,11 +1344,12 @@ function renderModal(){
 function topHTML(){
   const d = DEV[U.dev];
   const open = S.orders.filter(o => !o.served).length;
-  const tab = (id, label, extra = '') => `<button class="tab ${U.view === id ? 'on' : ''}" data-a="nav" data-v="${id}" ${U.view === id ? 'aria-current="page"' : ''}>${label}${extra}</button>`;
+  const cur = id => U.view === id || (!office() && id === 'verwaltung' && U.view === 'auswertung'); // Auswertungen liegen am Tablet unter „Verwaltung“
+  const tab = (id, label, extra = '') => `<button class="tab ${cur(id) ? 'on' : ''}" data-a="nav" data-v="${id}" ${cur(id) ? 'aria-current="page"' : ''}>${label}${extra}</button>`;
   return `<header class="top">
     <button class="devchip" data-a="device" aria-label="Tablet wechseln"><span class="mark" aria-hidden="true"></span><span><b>${office() ? kasseName('buero') : d.name}</b></span></button>
     <nav class="tabs" aria-label="Bereiche">
-      ${office() ? tab('verwaltung','Getränkekarte') : tab('kasse','Kasse') + tab('pause','Pause', open ? ` <span class="badge">${open}</span>` : '') + tab('belege','Belege') + tab('abend','Abend') + (isLeitung() ? tab('verwaltung','Verwaltung') : '')}
+      ${office() ? tab('verwaltung','Getränkekarte') + tab('auswertung','Auswertungen') : tab('kasse','Kasse') + tab('pause','Pause', open ? ` <span class="badge">${open}</span>` : '') + tab('belege','Belege') + tab('abend','Abend') + (isLeitung() ? tab('verwaltung','Verwaltung') : '')}
     </nav>
     <div class="showinfo"><b data-clock>${hm(Date.now())}</b><small data-pause>${pauseInfo()}</small></div>
     ${syncPill()}
@@ -1325,6 +1370,7 @@ function syncPill(){
 }
 
 function viewHTML(){
+  if(U.view === 'auswertung') return isLeitung() ? auswertungHTML() : noAccessHTML();
   if(office() || U.view === 'verwaltung') return isLeitung() ? verwaltungHTML() : noAccessHTML();
   if(U.view === 'pause') return pauseHTML();
   if(U.view === 'belege') return belegeHTML();
@@ -1630,9 +1676,167 @@ function tseCard(){
     <div class="actions"><button class="btn sm ${tseDownSim() ? 'primary' : 'ghost'}" data-a="tseDownToggle">${tseDownSim() ? 'Simulierten Ausfall beenden' : 'Ausfall simulieren (Vorführung)'}</button></div>`;
 }
 
+/* ---------- Auswertungen ---------- */
+/* Live: Buchungen des Zeitraums vom Server (nur Leitung, mit PIN). Demo: erfundene frühere Abende plus die echten
+   Demo-Buchungen von heute. Gerechnet wird mit PinkusReport, also mit demselben Kern wie Kasse und Z-Bon. */
+const REP = window.PinkusReport, XP = window.PinkusExport;
+const BETRIEB = {name:'Foyer-Gastronomie', strasse:'', plz:'', ort:'', stnr:'', ustid:''}; // TODO: echte Betriebsdaten
+const todayKey = () => REP.dateKey(Date.now());
+function repPreset(id){
+  const p = REP.presets(todayKey()).find(x => x.id === id) || REP.presets(todayKey())[2];
+  U.rep.preset = p.id; U.rep.from = p.from; U.rep.to = p.to;
+}
+async function reportEvents(from, to){
+  if(!live()){
+    const days = Math.min(400, Math.round((Date.now() - new Date(from + 'T00:00').getTime()) / 86400000) + 1);
+    const hist = REP.demoHistory(todayKey(), days);
+    const mine = EV.filter(e => e.type !== 'dayOpen');
+    const t0 = mine.length ? Math.min(...mine.map(e => e.ts)) - 1 : Date.now();
+    return hist.concat([{id:'demo-heute', type:'dayOpen', dev:'wn1', user:'', ts:t0, src:'demo', seq:null, data:{}}], mine);
+  }
+  if(!ADMIN || ADMIN.name !== U.user) throw new Error('Bitte einmal ab- und wieder anmelden (die PIN wird für den Abruf gebraucht).');
+  const r = REP.rangeTs(from, to), out = [];
+  let after = 0;
+  for(let page = 0; page < 60; page++){
+    const res = await rpc(SY, 'pinkus_report_events', {p_token:SY.token, p_user:ADMIN.name, p_pin:ADMIN.pin, p_from:r.from, p_to:r.to, p_after:after, p_limit:5000});
+    out.push(...res.events);
+    U.rep.progress = out.length; render();
+    if(!res.more) break;
+    after = res.last;
+  }
+  return out;
+}
+async function loadReport(){
+  const R = U.rep;
+  if(R.status === 'laden') return;
+  if(R.from > R.to){ R.status = 'fehler'; R.err = '„Von“ liegt nach „Bis“.'; render(); return; }
+  R.status = 'laden'; R.progress = 0; R.err = null; render();
+  const t = performance.now();
+  try {
+    const events = await reportEvents(R.from, R.to);
+    const evs = REP.splitEvenings(events, (e, err) => logErr('auswertung', `${e.type} ${e.id}: ${err && err.message}`)).filter(e => e.date >= R.from && e.date <= R.to);
+    R.evs = evs; R.sum = REP.summarize(evs); R.status = 'ok'; R.at = Date.now(); R.ms = Math.round(performance.now() - t);
+    R.sel = null;
+  } catch(e){
+    R.status = 'fehler';
+    R.err = missingFn(e) ? 'Der Server kennt die Auswertungen noch nicht: bitte schema.sql im Supabase SQL Editor ausführen.'
+      : e.status ? e.message : (e.message || 'Keine Verbindung zum Server.');
+    if(e.status && e.status !== 401 && !missingFn(e)) logErr('auswertung', e.message);
+  }
+  if(U.view === 'auswertung') render();
+}
+function download(name, data, type){
+  const blob = data instanceof Blob ? data : new Blob([data], {type});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+const dShort = key => { const [y, m, d] = key.split('-'); return `${d}.${m}.`; };
+const dLong = key => new Date(key + 'T12:00').toLocaleDateString('de-DE', {weekday:'short', day:'2-digit', month:'2-digit', year:'numeric'});
+function barsHTML(evs){
+  // Umsatz je Abend: eine Reihe, Balken mit runder Oberkante, Hover zeigt den Wert
+  if(!evs.length) return '';
+  const max = Math.max(...evs.map(e => e.gross), 1);
+  const nice = (() => { const p = Math.pow(10, Math.floor(Math.log10(max))); const n = max / p; return (n <= 2 ? 2 : n <= 5 ? 5 : 10) * p; })();
+  const grid = [0.5, 1].map(f => `<div class="rgrid" style="bottom:${f * 100}%"><span>${EUR(nice * f).replace(',00', '')}</span></div>`).join('');
+  const step = Math.ceil(evs.length / 16);
+  return `<div class="rbars" role="img" aria-label="Umsatz je Abend als Säulen, Werte in der Tabelle darunter">
+      <div class="rplot">${grid}${evs.map((e, i) => `<button class="rbar ${U.rep.sel === e.id ? 'on' : ''}" data-a="repSel" data-v="${esc(e.id)}" style="--h:${(e.gross / nice * 100).toFixed(2)}%"
+        aria-label="${dLong(e.date)}: ${EUR(e.gross)}"><span class="tip">${dLong(e.date)}<b>${EUR(e.gross)}</b>${e.receipts} Belege</span></button>`).join('')}</div>
+      <div class="rx">${evs.map((e, i) => `<span>${i % step ? '' : dShort(e.date)}</span>`).join('')}</div>
+    </div>`;
+}
+function shareRows(items, total){
+  return items.map(([label, val, extra]) => `<div class="srow"><span class="sl">${label}</span><span class="sv">${extra || ''}${EUR(val)}</span>
+    <span class="sb"><i style="width:${total > 0 ? Math.max(0, val / total * 100).toFixed(1) : 0}%"></i></span></div>`).join('');
+}
+const adminSeg = () => office() ? '' : `<div class="seg adminseg" role="group" aria-label="Verwaltung"><button class="${U.view === 'verwaltung' ? 'on' : ''}" data-a="nav" data-v="verwaltung">Getränkekarte</button><button class="${U.view === 'auswertung' ? 'on' : ''}" data-a="nav" data-v="auswertung">Auswertungen</button></div>`;
+function auswertungHTML(){
+  const R = U.rep, ps = REP.presets(todayKey());
+  const seg = `<div class="seg" role="group" aria-label="Zeitraum">${ps.map(p => `<button class="${R.preset === p.id ? 'on' : ''}" data-a="repPreset" data-v="${p.id}">${p.name}</button>`).join('')}</div>`;
+  const custom = `<div class="rcustom"><label>Von <input type="date" id="repFrom" value="${R.from}" max="${todayKey()}"></label>
+    <label>Bis <input type="date" id="repTo" value="${R.to}" max="${todayKey()}"></label>
+    <button class="btn ghost sm" data-a="repLoad" ${R.status === 'laden' ? 'disabled' : ''}>Neu laden</button></div>`;
+  const head = `<div>${adminSeg()}<div class="sec-title"><h2>Auswertungen</h2><p>${live() ? 'Alle Kassen, direkt vom Server.' : 'Demo: frühere Abende sind Beispieldaten, heute sind die Demo-Buchungen dieses Browsers.'}</p></div>
+    <div class="toolbar rtool">${seg}${custom}</div></div>`;
+  if(R.status === 'laden') return `<section class="scroll abend auswertung">${head}<div class="card"><p class="muted" style="margin:0">Lade Buchungen …${R.progress ? ` ${R.progress.toLocaleString('de-DE')} bisher` : ''}</p></div></section>`;
+  if(R.status === 'fehler') return `<section class="scroll abend auswertung">${head}<div class="card"><b>Auswertung nicht möglich</b><p class="muted">${esc(R.err)}</p><button class="btn ghost" data-a="repLoad">Noch einmal</button></div></section>`;
+  if(!R.evs) return `<section class="scroll abend auswertung">${head}</section>`;
+  const s = R.sum, evs = R.evs;
+  if(!evs.length) return `<section class="scroll abend auswertung">${head}<div class="card"><p class="muted" style="margin:0">In diesem Zeitraum wurde nichts gebucht.</p></div></section>`;
+  const v = rate => s.vat.find(x => x.rate === rate) || {gross:0, net:0, tax:0};
+  const warn = [
+    s.noZ ? `${s.noZ} ${s.noZ === 1 ? 'Abend' : 'Abende'} ohne Tagesabschluss` : '',
+    s.tse.failed ? `${s.tse.failed} ${s.tse.failed === 1 ? 'Beleg' : 'Belege'} ohne TSE-Signatur (Ausfall)` : '',
+    s.late ? `${s.late} ${s.late === 1 ? 'Buchung' : 'Buchungen'} nach einem Abschluss` : '',
+  ].filter(Boolean);
+  const tiles = [
+    ['Umsatz brutto', EUR(s.gross), `netto ${EUR(s.net)}`],
+    ['Abende', s.evenings, `Ø ${EUR(Math.round(s.gross / s.evenings))} je Abend`],
+    ['Belege', s.receipts.toLocaleString('de-DE'), `Ø Bon ${EUR(s.avg)}`],
+    ['Bar / Karte', `${s.gross ? Math.round(s.bar / s.gross * 100) : 0} %&thinsp;/&thinsp;${s.gross ? Math.round(s.karte / s.gross * 100) : 0} %`, `${EUR(s.bar)} / ${EUR(s.karte)}`],
+  ];
+  const catName = id => (CATS.find(c => c.id === id) || {}).name || 'Sonstiges';
+  const top = s.productList.slice(0, 15);
+  const maxP = top.length ? top[0].gross : 0;
+  const hours = Object.keys(s.byHour).map(Number).sort((a, b) => a - b);
+  const sel = R.sel && evs.find(e => e.id === R.sel);
+  return `<section class="scroll abend auswertung" data-keep="auswertung">
+    ${head}
+    ${warn.length ? `<div class="card warncard">${warn.map(esc).join(' · ')}</div>` : ''}
+    <div class="rtiles">${tiles.map(([l, val, sub]) => `<div class="card rtile"><span>${l}</span><b>${val}</b><small>${sub}</small></div>`).join('')}</div>
+    <div class="card">
+      <div class="rhead"><h3>Umsatz je Abend</h3><span class="muted">${sel ? `${dLong(sel.date)}: <b>${EUR(sel.gross)}</b> · ${sel.receipts} Belege · Bar ${EUR(sel.bar)} · Karte ${EUR(sel.karte)}` : 'Säule antippen für Details'}</span></div>
+      ${barsHTML(evs)}
+    </div>
+    <div class="cards3">
+      <div class="card"><h3>Getränke</h3><p class="sub">Top ${top.length} nach Umsatz, Mengen nach Storno</p>
+        ${top.map(p => `<div class="srow"><span class="sl">${esc(p.name)} <small>${catName(p.cat)}</small></span><span class="sv">${p.qty}× · ${EUR(p.gross)}</span>
+          <span class="sb"><i style="width:${maxP ? (p.gross / maxP * 100).toFixed(1) : 0}%"></i></span></div>`).join('')}
+      </div>
+      <div class="card"><h3>Kassen</h3><p class="sub">Umsatz je Kassette und Tablet</p>
+        ${shareRows(Object.keys(DRAWER).map(dk => [DRAWER[dk].name, s.byDrawer[dk] || 0]), s.gross)}
+        <hr class="rsep">
+        ${shareRows(Object.keys(DEV).filter(d => s.byDev[d]).map(d => [DEV[d].name, s.byDev[d]]), s.gross)}
+      </div>
+      <div class="card"><h3>Uhrzeit</h3><p class="sub">Umsatz je Stunde, alle Abende zusammen</p>
+        ${shareRows(hours.map(h => [`${String(h).padStart(2, '0')}–${String((h + 1) % 24).padStart(2, '0')} Uhr`, s.byHour[h].gross, `${s.byHour[h].n} Bons · `]), Math.max(...hours.map(h => s.byHour[h].gross)))}
+      </div>
+      <div class="card"><h3>Steuer</h3><p class="sub">Für die Umsatzsteuer-Voranmeldung</p>
+        <dl class="kv"><dt>Umsatz 19 % brutto</dt><dd>${EUR(v(19).gross)}</dd><dt>darin Netto / USt</dt><dd>${EUR(v(19).net)} / ${EUR(v(19).tax)}</dd>
+          <dt>Umsatz 7 % brutto</dt><dd>${EUR(v(7).gross)}</dd><dt>darin Netto / USt</dt><dd>${EUR(v(7).net)} / ${EUR(v(7).tax)}</dd><hr>
+          <dt>Stornos</dt><dd>${s.stornoN} · ${EUR(s.stornoVal)}</dd>
+          <dt>Personal / Künstler (Warenwert)</dt><dd>${s.specialN} · ${EUR(s.specialVal)}</dd></dl>
+      </div>
+      <div class="card"><h3>Bedienung</h3><p class="sub">Umsatz je Person</p>
+        ${shareRows(Object.keys(s.byUser).sort((a, b) => s.byUser[b] - s.byUser[a]).map(u => [esc(u), s.byUser[u]]), s.gross)}
+      </div>
+      <div class="card"><h3>Export</h3><p class="sub">Für Steuerberatung und Finanzamt, Zeitraum ${dShort(R.from)}–${dShort(R.to)}${R.to.slice(0, 4)}</p>
+        <div class="xbtns">
+          <button class="btn ghost" data-a="repExport" data-v="belege">Belege (CSV)</button>
+          <button class="btn ghost" data-a="repExport" data-v="abende">Abende (CSV)</button>
+          <button class="btn ghost" data-a="repExport" data-v="getraenke">Getränke (CSV)</button>
+          <button class="btn ghost" data-a="repExport" data-v="dsfinvk">DSFinV-K (ZIP)</button>
+        </div>
+        <p class="fine">CSV öffnet sich in Excel. DSFinV-K ist eine Vorschau nach dem Aufbau der Finanzverwaltung, nicht amtlich geprüft; den verbindlichen Export liefert später die zertifizierte TSE.</p>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Alle Abende</h3>
+      <div class="rtable" role="table" aria-label="Abende">
+        <div class="rt-h" role="row"><span>Abend</span><span>Belege</span><span>Umsatz</span><span>Bar</span><span>Karte</span><span>Stornos</span><span>Abschluss</span></div>
+        ${evs.slice().reverse().map(e => `<div class="rt-r ${R.sel === e.id ? 'on' : ''}" role="row"><span>${dLong(e.date)}</span><span>${e.receipts}</span><span><b>${EUR(e.gross)}</b></span><span>${EUR(e.bar)}</span><span>${EUR(e.karte)}</span>
+          <span>${e.stornoN || '–'}</span><span>${e.zAt ? hm(e.zAt) : '<span class="tag storno">fehlt</span>'}</span></div>`).join('')}
+      </div>
+      <p class="fine">${evs.length} Abende · ${R.ms != null ? `berechnet in ${R.ms} ms` : ''}</p>
+    </div>
+  </section>`;
+}
+
 /* ---------- Verwaltung: Getränkekarte ---------- */
 function noAccessHTML(){
-  return `<section class="scroll"><div class="card"><b>Nur für die Leitung</b><p class="muted">Die Getränkekarte pflegt die Rolle „Leitung“. Bitte abmelden und als Leitung anmelden.</p>${office() ? connCard() : ''}</div></section>`;
+  return `<section class="scroll"><div class="card"><b>Nur für die Leitung</b><p class="muted">Getränkekarte und Auswertungen sind der Rolle „Leitung“ vorbehalten. Bitte abmelden und als Leitung anmelden.</p>${office() ? connCard() : ''}</div></section>`;
 }
 const stationShort = {bar:'Bar', kaffee:'Kaffee'};
 function karteSource(){
@@ -1650,6 +1854,7 @@ function verwaltungHTML(){
       <span class="pv">${p.vat} %</span><span class="pp">${EUR(p.price)}</span></button>`;
   return `<section class="scroll verwaltung" data-keep="verwaltung">
     <div>
+      ${adminSeg()}
       <div class="sec-title"><h2>Getränkekarte</h2><p>${esc(karteSource())}</p></div>
       <div class="actions" style="margin-bottom:14px"><button class="btn primary" data-a="pNew" ${canEdit ? '' : 'disabled'}>+ Neues Getränk</button>
         ${live() ? `<button class="btn ghost" data-a="karteSync">Karte neu laden</button>` : ''}</div>
@@ -2247,6 +2452,7 @@ document.addEventListener('touchstart', () => {}, {passive:true});
 const A = {
   nav(v, el){
     if(v === 'verwaltung'){ if(!isLeitung()) return; loadPlog(); }
+    if(v === 'auswertung'){ if(!isLeitung()) return; if(!U.rep.from) repPreset('monat'); if(!U.rep.evs && U.rep.status !== 'laden') setTimeout(loadReport, 0); }
     U.view = v; if(el && el.dataset.tab) U.ptab = el.dataset.tab; U.modal = null; U.bonOpen = false; render(); },
   bonToggle(){ if(U.bonOpen) closeBon(); else { U.bonOpen = true; render(); } },
   bonClose(){ closeBon(); },
@@ -2416,6 +2622,18 @@ const A = {
   zbon(){ U.modal = {type:'zbon'}; render(); },
   logShow(){ U.modal = {type:'log'}; render(); },
   ebon(v){ U.modal = {type:'ebon', nr:v}; render(); },
+  repPreset(v){ repPreset(v); U.rep.evs = null; loadReport(); },
+  repLoad(){ U.rep.preset = (REP.presets(todayKey()).find(p => p.from === U.rep.from && p.to === U.rep.to) || {}).id || null; loadReport(); },
+  repSel(v){ U.rep.sel = U.rep.sel === v ? null : v; render(); },
+  repExport(v){
+    const R = U.rep; if(!R.evs || !R.evs.length) return;
+    const tag = `${R.from}_bis_${R.to}`;
+    if(v === 'belege') download(`Pinkus_Belege_${tag}.csv`, XP.receiptsCsv(R.evs), 'text/csv;charset=utf-8');
+    if(v === 'abende') download(`Pinkus_Abende_${tag}.csv`, XP.eveningsCsv(R.evs), 'text/csv;charset=utf-8');
+    if(v === 'getraenke') download(`Pinkus_Getraenke_${tag}.csv`, XP.productsCsv(R.sum), 'text/csv;charset=utf-8');
+    if(v === 'dsfinvk') download(`Pinkus_DSFinV-K_${tag}.zip`, new Blob([XP.zip(XP.dsfinvk(R.evs, {betrieb:BETRIEB, version:APP_VERSION}))], {type:'application/zip'}));
+    toast('Export erstellt', 'ok');
+  },
   printPaper(){ document.body.classList.add('printing'); setTimeout(() => { window.print(); document.body.classList.remove('printing'); }, 50); },
   tseDownToggle(){ try { localStorage.setItem(TSEDOWN, tseDownSim() ? '0' : '1'); } catch(e){} render(); toast(tseDownSim() ? 'TSE-Ausfall wird simuliert: neue Belege bleiben ohne Signatur' : 'TSE arbeitet wieder', tseDownSim() ? 'warn' : 'ok'); },
   pNew(){
@@ -2555,6 +2773,10 @@ document.addEventListener('input', e => {
   if(PAIRFIELD[e.target.id]) U.pair[PAIRFIELD[e.target.id]] = e.target.value;
 });
 document.addEventListener('change', e => {
+  if(e.target.id === 'repFrom' || e.target.id === 'repTo'){
+    if(/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)) U.rep[e.target.id === 'repFrom' ? 'from' : 'to'] = e.target.value;
+    return;
+  }
   if(e.target.id === 'evStart' || e.target.id === 'evPause'){
     const k = e.target.id === 'evStart' ? 'start' : 'pause', v = e.target.value;
     if(/^\d{2}:\d{2}$/.test(v)) act('setting', () => ({k, v})); else render();

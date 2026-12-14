@@ -3,12 +3,14 @@
      die neueste App, und Seite und Code passen zueinander (kein alter Code zu neuer Seite).
    - Icons/Manifest/Web-Schriften: aus dem Cache, im Hintergrund nichts nachladen.
    Buchungsdaten liegen NICHT hier, sondern in IndexedDB (siehe pinkus.html). */
-const CACHE = 'pinkus-shell-v4';
+const CACHE = 'pinkus-shell-v5';
 const SHELL = [
   './pinkus.html',
   './js/core.js',
   './js/qr.js',
   './js/tse.js',
+  './js/report.js',
+  './js/export.js',
   './bon.html',
   './manifest.webmanifest',
   './icons/pinkus-icon.svg',

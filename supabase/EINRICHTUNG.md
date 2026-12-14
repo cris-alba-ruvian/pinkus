@@ -140,13 +140,29 @@ Jeder Verkauf und jedes Storno wird direkt nach dem Buchen signiert. Die Signatu
 - **Drucken:** „Drucken“ im Beleg druckt nur den Bon (80-mm-Breite). Ein Bondrucker muss dafür als
   Drucker am Tablet eingerichtet sein.
 
+## Auswertungen und Export
+
+Nur für die Leitung: am Tablet unter **Verwaltung → Auswertungen**, im Büro als eigener Reiter.
+
+- Zeitraum wählen (heute, 7 Tage, Monat, Vormonat, Jahr oder frei). Die Buchungen kommen seitenweise vom
+  Server (Funktion `pinkus_report_events`, prüft Rolle und PIN); gerechnet wird mit demselben Kern wie Kasse
+  und Z-Bon. Ein Abend reicht von „Neuer Abend“ bis zum nächsten; Buchungen nach Mitternacht zählen zum Vortag.
+- Angezeigt werden Umsatz brutto/netto, Bar/Karte, Umsatz je Abend, Top-Getränke, Kassen, Uhrzeit,
+  Umsatzsteuer je Satz, Bedienung, und Hinweise auf Abende ohne Tagesabschluss oder TSE-Ausfälle.
+- **Export:** Belege (eine Zeile je Position), Abende und Getränke als CSV für Excel und Steuerberatung;
+  **DSFinV-K (ZIP)** als Vorschau nach dem Aufbau der Finanzverwaltung. Nicht amtlich geprüft: den verbindlichen
+  DSFinV-K-Export liefert später die zertifizierte Cloud-TSE.
+- **Betriebsdaten fehlen noch:** Name, Anschrift und Steuernummer des Betriebs stehen bisher nicht in der App
+  (Beleg-Kopf zeigt „Foyer-Gastronomie“). Auf Belegen sind Name und Anschrift Pflicht.
+
 ## Nach einem App-Update
 
 Wenn sich `schema.sql` geändert hat, die Datei einmal komplett im SQL Editor ausführen (wiederholbar,
 Buchungen bleiben erhalten). Solange das nicht passiert ist, läuft die Kasse wie bisher, nur ohne
 Gerätestatus und Fehlerprotokoll auf dem Server. **Wichtig ab Version 2026.12.14c:** Ohne das neue Schema
 lehnt der Server die TSE-Signaturen ab, und die Tablets können nicht mehr synchronisieren. Also erst das
-Schema einspielen, dann die App veröffentlichen.
+Schema einspielen, dann die App veröffentlichen. Ab Version 2026.12.14d braucht die Auswertung zusätzlich die Funktion
+`pinkus_report_events` aus dem neuen Schema (ohne sie zeigt die App einen Hinweis, verkauft wird weiter).
 
 ## Noch nicht enthalten
 
