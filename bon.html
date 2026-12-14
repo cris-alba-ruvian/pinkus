@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Ihr Beleg · Foyer-Gastronomie</title>
+<link rel="icon" href="icons/pinkus-icon.svg">
+<style>
+:root{--paper:#F6F2E9;--ink:#1E1B17;--faint:#6F685E;--bad:#B3261E;--ok:#1F6B3A;--bg:#2A2622;
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;--ui:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--ui)}
+main{max-width:420px;margin:0 auto;padding:max(16px,env(safe-area-inset-top)) 14px 40px}
+.paper{background:var(--paper);font-family:var(--mono);font-size:14px;line-height:1.5;padding:22px 18px 26px;border-radius:4px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+.c{text-align:center}
+.hd{font-weight:600;font-size:16px;letter-spacing:.08em}
+.demo{color:var(--bad);font-weight:600}
+hr{border:0;border-top:1px dashed var(--faint);margin:9px 0}
+.r{display:flex;justify-content:space-between;gap:10px}
+.r span:last-child{white-space:nowrap}
+.sum{font-weight:700;font-size:17px}
+.f{color:var(--faint);font-size:12px;word-break:break-all}
+.vt{display:grid;grid-template-columns:auto 1fr 1fr 1fr;gap:0 8px;text-align:right}
+.vt span:nth-child(4n+1){text-align:left}
+.qr{display:block;width:170px;height:170px;margin:12px auto 0}
+.check{margin:12px 0 0;padding:8px 10px;border-radius:6px;font-family:var(--ui);font-size:13px}
+.check.ok{background:#E2F0E6;color:var(--ok)}
+.check.bad{background:#F7E1DF;color:var(--bad)}
+.note{color:#D9D2C6;font-size:13px;text-align:center;margin:18px 6px 0;line-height:1.5}
+.err{background:var(--paper);padding:22px;border-radius:6px;text-align:center}
+.actions{display:flex;justify-content:center;margin-top:16px}
+button{font:inherit;font-size:15px;padding:10px 18px;border-radius:999px;border:1px solid #6F685E;background:transparent;color:#F6F2E9;cursor:pointer}
+@media print{body{background:#fff}main{padding:0}.paper{box-shadow:none}.note,.actions{display:none}}
+</style>
+</head>
+<body>
+<main id="app"><p class="note">Beleg wird geladen …</p></main>
+<script src="js/core.js"></script>
+<script src="js/qr.js"></script>
+<script src="js/tse.js"></script>
+<script>
+(function(){
+'use strict';
+/* E-Bon: Der Beleg steckt vollständig im Link hinter „#“. Dieser Teil wird vom Browser nie an einen Server
+   geschickt; die Seite speichert nichts und lädt nichts nach. */
+const app = document.getElementById('app');
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]));
+const NUM = c => (c / 100).toLocaleString('de-DE', {minimumFractionDigits:2, maximumFractionDigits:2});
+const PAY = {bar:'Bar', karte:'Karte', personal:'Personal', kuenstler:'Künstler'};
+const letter = v => v === 19 ? 'A' : 'B';
+
+async function show(o){
+  const d = new Date(o.ts), tse = window.PinkusCore.ebonTse(o);
+  if(tse && !tse.serial) tse.serial = await window.PinkusTSE.serialOf(tse.publicKey);
+  const by = {};
+  o.l.forEach(([q, , p, v]) => { by[v] = (by[v] || 0) + q * p; });
+  const vat = Object.keys(by).map(Number).sort((a, b) => b - a).filter(v => by[v]).map(v => {
+    const tax = Math.round(by[v] * v / (100 + v));
+    return `<span>${letter(v)} ${v}%</span><span>${NUM(by[v] - tax)}</span><span>${NUM(tax)}</span><span>${NUM(by[v])}</span>`;
+  }).join('');
+  const dt = sec => new Date(sec * 1000).toLocaleString('de-DE', {dateStyle:'short', timeStyle:'medium'});
+  let tseHtml;
+  if(o.x && o.x.f) tseHtml = '<div class="c demo">TSE AUSGEFALLEN</div><div class="f">Dieser Beleg wurde während eines TSE-Ausfalls erstellt und trägt keine Signatur.</div>';
+  else if(!tse) tseHtml = '<div class="f">Ohne TSE-Angaben</div>';
+  else {
+    let qr = '';
+    try { qr = window.PinkusQR.toSVG(window.PinkusQR.encode(window.PinkusCore.tseQrString(tse, o.dc), 'L'), {label:'QR-Code mit den TSE-Prüfwerten', dark:'#1E1B17', light:'#F6F2E9'}); } catch(e){}
+    tseHtml = `${tse.sim ? '<div class="c demo">TSE-SIMULATION · KEINE ZERTIFIZIERTE TSE</div>' : ''}
+      <div class="f">TSE-Seriennr.: ${esc(tse.serial)}</div>
+      <div class="f">Transaktion: ${tse.txNr} · Signaturzähler: ${tse.sigCounter}</div>
+      <div class="f">Start: ${dt(tse.start)} · Ende: ${dt(tse.end)}</div>
+      <div class="f">Signatur (${esc(tse.algorithm)}): ${esc(tse.signature)}</div>
+      ${qr}<div class="check" id="check">Signatur wird geprüft …</div>`;
+  }
+  const storno = o.k === 'storno';
+  app.innerHTML = `<div class="paper">
+    <div class="c hd">FOYER-GASTRONOMIE</div>
+    <hr>
+    <div class="r"><span>${storno ? 'STORNO-Beleg' : 'Beleg'} ${esc(o.nr)}</span><span>${d.toLocaleDateString('de-DE')} ${d.toLocaleTimeString('de-DE', {hour:'2-digit', minute:'2-digit'})}</span></div>
+    <div class="r"><span>${esc(o.dev)}</span><span>${esc(o.u || '')}</span></div>
+    ${o.so ? `<div>Storno zu Beleg ${esc(o.so)}</div>` : ''}
+    ${o.pl ? `<div>Pause: ${esc(o.pl)}</div>` : ''}
+    <hr>
+    ${o.l.map(([q, n, p, v]) => `<div class="r"><span>${q} × ${esc(n)}</span><span>${NUM(q * p)} ${letter(v)}</span></div>`).join('')}
+    <hr>
+    <div class="r sum"><span>SUMME EUR</span><span>${NUM(o.t)}</span></div>
+    ${o.p === 'bar' && !storno && o.g != null ? `<div class="r"><span>Bar gegeben</span><span>${NUM(o.g)}</span></div><div class="r"><span>Rückgeld</span><span>${NUM(o.c)}</span></div>`
+      : `<div class="r"><span>Zahlart</span><span>${esc(PAY[o.p] || o.p)}</span></div>`}
+    ${o.k === 'special' ? '<div>Warenwert, kein Umsatz</div>' : ''}
+    <hr>
+    <div class="vt"><span>MwSt</span><span>Netto</span><span>Steuer</span><span>Brutto</span>${vat}</div>
+    <hr>
+    ${tseHtml}
+  </div>
+  <div class="actions"><button type="button" id="print">Speichern / Drucken</button></div>
+  <p class="note">Dieser Beleg ist nur in diesem Link gespeichert. Setzen Sie ein Lesezeichen oder speichern Sie ihn als PDF, wenn Sie ihn behalten möchten.</p>`;
+  document.getElementById('print').onclick = () => window.print();
+  if(tse){
+    const el = document.getElementById('check');
+    // Passt der angezeigte Beleg zu den signierten Beträgen? (sonst könnte der Link verändert worden sein)
+    const shown = window.PinkusCore.tseProcess({lines:o.l.map(([qty, , price, vat]) => ({qty, price, vat})), total:o.t, pay:o.p}).processData;
+    window.PinkusTSE.verify(tse).then(sigOk => {
+      const ok = sigOk && shown === tse.processData;
+      el.className = 'check ' + (ok ? 'ok' : 'bad');
+      el.textContent = ok ? '✓ Signatur gültig: der Beleg ist unverändert.' : '✗ Signatur passt nicht zum Beleg.';
+    }).catch(() => { el.textContent = 'Signatur konnte auf diesem Gerät nicht geprüft werden.'; });
+  }
+}
+
+function load(){
+  try {
+    if(!window.PinkusCore || !window.PinkusQR || !window.PinkusTSE) throw new Error('App-Dateien fehlen');
+    show(window.PinkusCore.ebonDecode(location.hash)).catch(fail);
+  } catch(e){ fail(); }
+}
+function fail(){
+  app.innerHTML = '<div class="err"><b>Beleg nicht lesbar</b><p>Der Link ist unvollständig. Bitte den QR-Code an der Kasse noch einmal scannen.</p></div>';
+}
+window.addEventListener('hashchange', load);
+load();
+})();
+</script>
+</body>
+</html>

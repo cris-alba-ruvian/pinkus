@@ -180,7 +180,7 @@ function mulberry32(a){ return function(){ a |= 0; a = a + 0x6D2B79F5 | 0; let t
    - Belege sind von Natur aus nur anhängbar, nie änderbar (GoBD-freundlich) */
 const SCHEMA = 3;
 // App-Version: steht im Tab „Abend“ und wird dem Server gemeldet (Support: welches Tablet hat welchen Stand?)
-const APP_VERSION = '2026.12.14b';
+const APP_VERSION = '2026.12.14c';
 // Jede Kasse zählt ihre eigenen Belegnummern. Dadurch gibt es offline keine Kollision zwischen Tablets.
 const DEVCODE = {wn1:'WN1', wn2:'WN2', kerle:'KER', kaffee:'KAF'};
 const receiptId = (dev, n) => DEVCODE[dev] + '-' + n;
@@ -207,7 +207,7 @@ const lateFor = (S, drawer) => S.zClosed ? 'nach Tagesabschluss' : (S.drawers[dr
 // damit sie auf jedem Gerät zum gleichen Ergebnis führen, egal wann sie dort ankommen.
 const REDUCE = {
   sale(S, e, d){
-    const r = {nr:receiptId(e.dev, d.n), n:d.n, ts:e.ts, dev:e.dev, drawer:d.drawer, user:e.user, lines:d.lines, total:d.total, pay:d.pay, kind:d.kind};
+    const r = {nr:receiptId(e.dev, d.n), n:d.n, ts:e.ts, evId:e.id, dev:e.dev, drawer:d.drawer, user:e.user, lines:d.lines, total:d.total, pay:d.pay, kind:d.kind};
     if(d.pay === 'bar'){ r.given = d.given; r.change = d.change; }
     // Gleiche Nummer zweimal (zwei Geräte als dieselbe Kasse angemeldet): nichts verwerfen, sichtbar markieren
     if(S.receipts.some(x => x.nr === r.nr)){ r.nr += '·' + e.id.slice(0, 4); r.conflict = 'Nummer doppelt'; }
@@ -222,7 +222,7 @@ const REDUCE = {
     S.receipts.push(r);
   },
   storno(S, e, d){
-    const r = {nr:receiptId(e.dev, d.n), n:d.n, ts:e.ts, dev:e.dev, drawer:d.drawer, user:e.user, lines:d.lines, total:d.total, pay:d.pay,
+    const r = {nr:receiptId(e.dev, d.n), n:d.n, ts:e.ts, evId:e.id, dev:e.dev, drawer:d.drawer, user:e.user, lines:d.lines, total:d.total, pay:d.pay,
       kind:'storno', stornoOf:d.of, given:d.total, change:0};
     if(S.receipts.some(x => x.nr === r.nr)){ r.nr += '·' + e.id.slice(0, 4); r.conflict = 'Nummer doppelt'; }
     const orig = S.receipts.find(x => x.nr === d.of);
@@ -253,6 +253,13 @@ const REDUCE = {
   // Der Z-Bon friert die Summen zum Zeitpunkt des Abschlusses ein (d.snap); Spätankömmlinge ändern ihn nicht mehr
   zClose(S, e, d){ if(!S.zClosed){ S.zClosed = e.ts; if(d.snap) S.zSnap = d.snap; } },
   // „Neuer Abend“: Belege, Bestellungen und Kassetten starten leer; Belegnummern und Einstellungen laufen weiter
+  // TSE-Signatur zu einem Beleg (oder Ausfall-Vermerk). Kommt als eigenes Ereignis direkt nach dem Verkauf.
+  tse(S, e, d){
+    const r = S.receipts.find(x => x.evId === d.ev);
+    if(!r || r.tse) return; // doppelt gesendet: die erste gilt
+    const t = {...d}; delete t.ev;
+    r.tse = t;
+  },
   dayOpen(S, e){
     const keep = {counters:S.counters, ev:S.ev, dayStart:e.ts};
     Object.keys(S).forEach(k => delete S[k]);
@@ -272,10 +279,67 @@ function reduce(events, baseCounters, onSkip){
     catch(err){ if(onSkip) onSkip(e, err); else console.warn('Pinkus: Ereignis übersprungen', e, err); }
     if((e.type === 'sale' || e.type === 'storno') && e.data && +e.data.n > 0) st.counters[e.dev] = Math.max(st.counters[e.dev] || 1000, +e.data.n);
   });
+  st.tseFailed = st.receipts.filter(r => r.tse && r.tse.failed).length;
   st.late = st.receipts.filter(r => r.late).length + Object.values(st.drawers).reduce((n, dr) => n + dr.moves.filter(m => m.late).length, 0);
   st.conflicts = st.receipts.filter(r => r.conflict).length + st.orders.filter(o => o.conflict).length
     + Object.values(st.drawers).reduce((n, dr) => n + dr.moves.filter(m => m.late).length, 0);
   return st;
+}
+
+/* ================= TSE-Daten am Beleg ================= */
+// Vorgangsdaten nach DSFinV-K („Kassenbeleg-V1“): Bruttobeträge je Steuersatz und Zahlungen.
+// Reihenfolge der Sätze: 19 %, 7 %, 10,7 %, 5,5 %, 0 %. Personal/Künstler = Sachbezug ohne Zahlung.
+const amt = c => (c / 100).toFixed(2);
+function tseProcess(r){
+  const by = {19:0, 7:0};
+  (r.lines || []).forEach(l => { by[l.vat] = (by[l.vat] || 0) + l.qty * l.price; });
+  const rates = [by[19] || 0, by[7] || 0, 0, 0, 0].map(amt).join('_');
+  const special = r.pay === 'personal' || r.pay === 'kuenstler';
+  const kind = special ? 'AVSachbezug' : 'Beleg';
+  const pay = special ? '' : `${amt(r.total)}:${r.pay === 'bar' ? 'Bar' : 'Unbar'}`;
+  return {processType:'Kassenbeleg-V1', processData:`${kind}^${rates}^${pay}`};
+}
+// Inhalt des QR-Codes auf dem Beleg (Prüfwerte für das Finanzamt, Aufbau nach DSFinV-K Anhang „QR-Code“)
+const isoTime = sec => new Date(sec * 1000).toISOString().replace(/\.\d{3}Z$/, '.000Z');
+function tseQrData(r){
+  return tseQrString(r.tse, DEVCODE[r.dev] || r.dev);
+}
+function tseQrString(t, kasse){
+  if(!t || t.failed) return null;
+  return ['V0', 'PINKUS-' + kasse, t.processType || 'Kassenbeleg-V1', t.processData, t.txNr, t.sigCounter,
+    isoTime(t.start), isoTime(t.end), t.algorithm, t.timeFormat, t.signature, t.publicKey].join(';');
+}
+
+/* ================= E-Bon ================= */
+// Der ganze Beleg steckt im Link hinter „#“: der Teil wird vom Browser nie an einen Server geschickt.
+// Kompakt, damit der QR-Code noch gut scannbar bleibt.
+function ebonPack(r, extra){
+  const o = {v:1, nr:r.nr, ts:r.ts, k:r.kind, p:r.pay, t:r.total, dev:DEV[r.dev] ? DEV[r.dev].name : r.dev, dc:DEVCODE[r.dev] || r.dev, u:r.user,
+    l:r.lines.map(l => [l.qty, l.name, l.price, l.vat])};
+  if(r.pay === 'bar' && r.kind !== 'storno'){ o.g = r.given; o.c = r.change; }
+  if(r.stornoOf) o.so = r.stornoOf;
+  if(extra && extra.place) o.pl = extra.place;
+  if(r.tse) o.x = r.tse.failed ? {f:1} : {n:r.tse.txNr, c:r.tse.sigCounter, a:r.tse.start, e:r.tse.end,
+    sg:r.tse.signature, pk:r.tse.publicKey, d:r.tse.processData, sim:r.tse.sim ? 1 : 0};
+  return o;
+}
+const b64url = {
+  enc(str){ const b = new TextEncoder().encode(str); let s = ''; b.forEach(x => { s += String.fromCharCode(x); });
+    return (typeof btoa === 'function' ? btoa(s) : Buffer.from(b).toString('base64')).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); },
+  dec(str){ const s = str.replace(/-/g, '+').replace(/_/g, '/'); const bin = typeof atob === 'function' ? atob(s) : Buffer.from(s, 'base64').toString('binary');
+    return new TextDecoder().decode(Uint8Array.from(bin, c => c.charCodeAt(0))); },
+};
+const ebonEncode = (r, extra) => b64url.enc(JSON.stringify(ebonPack(r, extra)));
+function ebonTse(o){
+  const x = o.x;
+  if(!x || x.f) return null;
+  return {serial:x.s || null, processType:'Kassenbeleg-V1', processData:x.d, txNr:x.n, sigCounter:x.c, start:x.a, end:x.e,
+    signature:x.sg, publicKey:x.pk, algorithm:'ecdsa-plain-SHA256', timeFormat:'unixTime', sim:!!x.sim};
+}
+function ebonDecode(hash){
+  const o = JSON.parse(b64url.dec(String(hash || '').replace(/^#/, '')));
+  if(!o || o.v !== 1 || !Array.isArray(o.l)) throw new Error('Kein gültiger Pinkus-Beleg');
+  return o;
 }
 
 /* ================= Berechnungen (aus dem Stand S) ================= */
@@ -389,5 +453,5 @@ function seedEvents(){
   return out;
 }
 
-return {CATS, TAP, P, PM, SUM_ORDER, FAV, USERS, DEV, STATION, DRAWER, PAYNAME, DENOMS, EUR, NUM, esc, hm, hms, sum, lineName, isMulti, placeLabel, placeShort, areaOf, placeSort, prepOf, oStatus, ST_LABEL, mulberry32, SCHEMA, DEVCODE, receiptId, uid, initialState, findOrder, REDUCE, evOrder, reduce, seedEvents, APP_VERSION, lateFor, STATIONS, VATS, BUILTIN, setProducts, prod, assortmentFor, favsFor, validateProduct, newProductId, parseEuro, productDiff, drawerActive, dStats, vatSplit, dayStats};
+return {CATS, TAP, P, PM, SUM_ORDER, FAV, USERS, DEV, STATION, DRAWER, PAYNAME, DENOMS, EUR, NUM, esc, hm, hms, sum, lineName, isMulti, placeLabel, placeShort, areaOf, placeSort, prepOf, oStatus, ST_LABEL, mulberry32, SCHEMA, DEVCODE, receiptId, uid, initialState, findOrder, REDUCE, evOrder, reduce, seedEvents, APP_VERSION, lateFor, tseProcess, tseQrData, tseQrString, ebonPack, ebonEncode, ebonDecode, ebonTse, STATIONS, VATS, BUILTIN, setProducts, prod, assortmentFor, favsFor, validateProduct, newProductId, parseEuro, productDiff, drawerActive, dStats, vatSplit, dayStats};
 });

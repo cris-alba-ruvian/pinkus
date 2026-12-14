@@ -120,13 +120,35 @@ Belege behalten Name, Preis und Steuersatz. Beim allerersten Speichern wird die 
 - **Änderungsprotokoll** (wer, wann, vorher/nachher; nicht löschbar): in der App unter „Verwaltung“ oder
   `select at, by_name, product_id, old, new from pinkus.product_log order by id desc limit 50;`
 
+## TSE und Belege
+
+Jeder Verkauf und jedes Storno wird direkt nach dem Buchen signiert. Die Signatur ist ein eigenes Ereignis
+(`tse`), das am Beleg hängt und mit den anderen Buchungen zum Server geht.
+
+- **Zurzeit eine Simulation:** echte ECDSA-Signaturen (P-256) mit einem Schlüssel, der nur auf dem jeweiligen
+  Tablet liegt, mit Transaktions- und Signaturzähler wie bei einer echten TSE. Jeder Beleg trägt den Hinweis
+  „TSE-SIMULATION · KEINE ZERTIFIZIERTE TSE“. Für echten Verkauf an Gäste muss eine zertifizierte TSE her
+  (geplant: Cloud-TSE von fiskaly, angesprochen über den Server; an der Kasse ändert sich dafür nichts).
+- **Ausfall:** Antwortet die TSE nicht innerhalb von 4 Sekunden, wird trotzdem verkauft. Der Beleg bekommt
+  den Vermerk „TSE ausgefallen“, die Belegliste zeigt ihn, und unter **Abend → TSE** steht die Anzahl.
+  Zum Vorführen lässt sich dort ein Ausfall simulieren.
+- **QR-Code am Beleg:** enthält die Prüfwerte nach DSFinV-K (Kasse, Vorgangsdaten, Zähler, Zeiten,
+  Signatur, öffentlicher Schlüssel).
+- **E-Bon:** Im Beleg „E-Bon aufs Handy“ tippen, der Gast scannt den großen QR-Code. Der Beleg steckt
+  vollständig im Link (hinter `#`, wird nie an einen Server geschickt) und öffnet sich unter
+  `/bon.html`. Die Seite prüft die Signatur auf dem Handy und erkennt veränderte Links.
+- **Drucken:** „Drucken“ im Beleg druckt nur den Bon (80-mm-Breite). Ein Bondrucker muss dafür als
+  Drucker am Tablet eingerichtet sein.
+
 ## Nach einem App-Update
 
 Wenn sich `schema.sql` geändert hat, die Datei einmal komplett im SQL Editor ausführen (wiederholbar,
 Buchungen bleiben erhalten). Solange das nicht passiert ist, läuft die Kasse wie bisher, nur ohne
-Gerätestatus und Fehlerprotokoll auf dem Server.
+Gerätestatus und Fehlerprotokoll auf dem Server. **Wichtig ab Version 2026.12.14c:** Ohne das neue Schema
+lehnt der Server die TSE-Signaturen ab, und die Tablets können nicht mehr synchronisieren. Also erst das
+Schema einspielen, dann die App veröffentlichen.
 
 ## Noch nicht enthalten
 
-- **TSE und DSFinV-K** (KassenSichV) fehlen noch.
+- **Zertifizierte TSE und DSFinV-K-Export** fehlen noch (die TSE ist bisher simuliert, siehe oben).
   Vor echtem Verkauf an Gäste ist eine zertifizierte TSE Pflicht.

@@ -42,7 +42,7 @@ create table if not exists pinkus.events (
   seq         bigint generated always as identity primary key,
   id          text not null unique check (length(id) between 8 and 64),
   type        text not null check (type in ('sale', 'storno', 'line', 'allDone', 'served', 'setting',
-                                            'drawerMove', 'drawerCount', 'drawerClose', 'zClose', 'dayOpen')),
+                                            'drawerMove', 'drawerCount', 'drawerClose', 'zClose', 'dayOpen', 'tse')),
   dev         text not null check (dev in ('wn1', 'wn2', 'kerle', 'kaffee')),
   usr         text,
   ts          bigint not null,                        -- Gerätezeit in ms
@@ -51,6 +51,10 @@ create table if not exists pinkus.events (
   device_id   uuid not null references pinkus.devices (id),
   received_at timestamptz not null default now()
 );
+-- Ereignistypen (bei neuen Typen hier und in pinkus_push ergänzen). „tse“: Signatur der TSE zu einem Beleg.
+alter table pinkus.events drop constraint if exists events_type_check;
+alter table pinkus.events add constraint events_type_check check (type in ('sale', 'storno', 'line', 'allDone', 'served', 'setting',
+  'drawerMove', 'drawerCount', 'drawerClose', 'zClose', 'dayOpen', 'tse'));
 create index if not exists events_day_open on pinkus.events (seq) where type = 'dayOpen';
 create index if not exists events_receipts on pinkus.events (dev) where type in ('sale', 'storno');
 
@@ -155,7 +159,7 @@ begin
   end if;
   if exists (select 1 from jsonb_array_elements(p_events) e
               where e ->> 'type' not in ('sale', 'storno', 'line', 'allDone', 'served', 'setting',
-                                         'drawerMove', 'drawerCount', 'drawerClose', 'zClose', 'dayOpen')
+                                         'drawerMove', 'drawerCount', 'drawerClose', 'zClose', 'dayOpen', 'tse')
                  or coalesce(e ->> 'ts', '') !~ '^[0-9]{10,15}$') then
     raise exception 'Unbekannter Ereignistyp oder ungültige Zeit (App aktualisieren?)' using errcode = '22023';
   end if;
