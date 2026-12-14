@@ -101,6 +101,25 @@ Danach ist das Tablet fest dieser Kasse zugeordnet. Oben rechts steht dann „Li
   erreichbar ist. Dann erscheint eine Warnung; abschließen geht trotzdem. Buchungen, die erst danach ankommen,
   bleiben erhalten, werden markiert und im Tab „Abend“ gemeldet. Der Z-Bon behält seine Summen.
 
+## Getränkekarte
+
+Die Karte pflegt die Leitung direkt in der App, jederzeit, unabhängig vom Abend:
+
+1. Einmal festlegen, wer Leitung ist (SQL Editor): `select pinkus.staff_role('Name', 'leitung');`
+   Zurück zur normalen Rolle: `select pinkus.staff_role('Name', 'service');`
+2. **Auf einem Kassen-Tablet:** als Leitung anmelden, dann erscheint oben der Bereich **„Verwaltung“**.
+3. **Im Büro (Laptop/PC):** pinkus.vercel.app öffnen und im Tab „Abend“ mit dem Kopplungscode koppeln,
+   als Kasse **„Büro (nur Verwaltung, bucht nicht)“** wählen. Danach zeigt das Gerät nur die Getränkekarte
+   und lässt nur die Leitung hinein.
+
+Beim Speichern prüft der Server die PIN der Leitung noch einmal. Die Tablets holen die neue Karte beim nächsten
+Abgleich (etwa alle 15 s). Getränke werden nie gelöscht, nur „nicht im Verkauf“ geschaltet; bereits gebuchte
+Belege behalten Name, Preis und Steuersatz. Beim allerersten Speichern wird die eingebaute Karte auf den Server
+übernommen.
+
+- **Änderungsprotokoll** (wer, wann, vorher/nachher; nicht löschbar): in der App unter „Verwaltung“ oder
+  `select at, by_name, product_id, old, new from pinkus.product_log order by id desc limit 50;`
+
 ## Nach einem App-Update
 
 Wenn sich `schema.sql` geändert hat, die Datei einmal komplett im SQL Editor ausführen (wiederholbar,

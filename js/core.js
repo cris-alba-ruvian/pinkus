@@ -46,13 +46,97 @@ const P = [
   {id:'kbrez', cat:'snack', sum:'Snacks', name:'Käsebrezel', sub:'', price:350, vat:7, glass:'plate', glassName:'Serviette', amount:'1 Stück', steps:['Mit der Zange aus der Auslage nehmen','Auf einer Serviette über den Tresen geben'], allergens:'Gluten (Weizen), Milch'},
   {id:'sbrez', cat:'snack', sum:'Snacks', name:'Salzbrezel', sub:'', price:250, vat:7, glass:'plate', glassName:'Serviette', amount:'1 Stück', steps:['Mit der Zange aus der Auslage nehmen','Auf einer Serviette über den Tresen geben'], allergens:'Gluten (Weizen)'},
 ];
-P.forEach(p => { if(!p.vat) p.vat = 19; });
-const PM = Object.fromEntries(P.map(p => [p.id, p]));
 const SUM_ORDER = ['Gezapft','Flaschenbier','Wein','Prosecco','Aperitif','Alkoholfrei','Heißgetränke','Snacks'];
+// Schnellwahl der eingebauten Karte (nur noch für den Beispielabend und die Erstbefüllung)
 const FAV = {
   bar: ['pils03','pils05','aperol','pro01','weiss','rot','lillet','hefe','wasserm','cola','sbrez','kbrez'],
   kaffee: ['capp','latte','espr','creme','tee','pro01','wasserm','cola','kbrez','sbrez'],
 };
+
+/* ================= Getränkekarte ================= */
+/* Die Karte kommt im Live-Betrieb vom Server (Verwaltung durch die Leitung) und gilt auf allen Tablets.
+   Die eingebaute Karte oben ist nur der Startwert. P und PM bleiben dieselben Objekte, setProducts füllt sie neu,
+   damit alle Stellen, die P/PM schon in der Hand haben, die neue Karte sehen.
+   Getränke werden nie gelöscht, nur deaktiviert: alte Belege und Bestellungen verweisen weiter auf sie.
+   Zusätzliche Felder: active, sort, stations (wo verkauft: 'bar' = Why Not/Kerle, 'kaffee'), fav (Schnellwahl dort). */
+const STATIONS = {bar:'Why Not & Kerle', kaffee:'Kaffeebar'};
+const VATS = [19, 7];
+const DEFAULT_SUM = {bier:'Flaschenbier', wein:'Wein', aperitif:'Aperitif', soft:'Alkoholfrei', heiss:'Heißgetränke', snack:'Snacks'};
+const PRODUCT_TEXT = ['name','sub','glassName','amount','garnish','allergens','note'];
+function normProduct(p, i){
+  const q = {...p};
+  q.id = String(q.id || '');
+  q.vat = +q.vat === 7 ? 7 : 19;
+  q.price = Math.round(+q.price || 0);
+  q.active = q.active !== false;
+  q.sort = Number.isFinite(+q.sort) ? +q.sort : (i || 0) * 10;
+  q.stations = Array.isArray(q.stations) ? q.stations.filter(s => STATIONS[s]) : ['bar'];
+  q.fav = Array.isArray(q.fav) ? q.fav.filter(s => STATIONS[s]) : [];
+  q.steps = Array.isArray(q.steps) ? q.steps.map(String).filter(Boolean) : [];
+  if(Array.isArray(q.variants)){ q.variants = q.variants.map(String).filter(Boolean); if(!q.variants.length) delete q.variants; }
+  else delete q.variants;
+  // Gruppe in der Vorbereitungsliste: muss eine bekannte sein, sonst fehlte das Getränk dort
+  if(!SUM_ORDER.includes(q.sum)) q.sum = DEFAULT_SUM[q.cat] || 'Alkoholfrei';
+  PRODUCT_TEXT.forEach(k => { if(q[k] == null) q[k] = ''; else q[k] = String(q[k]); });
+  if(!q.glass) q.glass = 'tumbler';
+  return q;
+}
+// Eingebaute Karte mit den Feldern der verwaltbaren Karte
+const BUILTIN = P.map((p, i) => normProduct({...p,
+  stations: (['heiss','soft','snack'].includes(p.cat) || p.id === 'pro01' || p.id === 'pro02') ? ['bar','kaffee'] : ['bar'],
+  fav: ['bar','kaffee'].filter(st => FAV[st].includes(p.id)),
+  sort: i * 10}, i));
+const PM = {};
+function setProducts(list){
+  const next = list.map(normProduct).sort((a, b) => (a.sort - b.sort) || (a.id < b.id ? -1 : 1));
+  P.length = 0; next.forEach(p => P.push(p));
+  // Bekannte Getränke nie aus PM entfernen: ältere Bestellungen können noch auf sie zeigen
+  next.forEach(p => { PM[p.id] = p; });
+  return P;
+}
+setProducts(BUILTIN);
+// Sicherer Zugriff: unbekanntes Getränk (z. B. auf dem Server neu, hier noch nicht abgeglichen) bricht nichts ab
+const prod = pid => PM[pid] || {id:pid, name:pid, cat:'', sum:'Sonstiges', price:0, vat:19, active:false, stations:[], fav:[], steps:[], glass:'tumbler', glassName:'', amount:'', allergens:'', note:'', garnish:'', sub:'', unknown:true};
+// Was eine Station verkauft bzw. in der Schnellwahl zeigt (in der Reihenfolge der Karte)
+const assortmentFor = st => P.filter(p => p.active && p.stations.includes(st));
+const favsFor = st => P.filter(p => p.active && p.stations.includes(st) && p.fav.includes(st));
+// Prüft ein Getränk vor dem Speichern. Liefert eine Liste von Fehlern (leer = in Ordnung).
+function validateProduct(p, others){
+  const err = [];
+  if(!/^[a-z0-9_-]{2,24}$/.test(p.id || '')) err.push('Interne Kennung ungültig');
+  const name = String(p.name || '').trim();
+  if(!name) err.push('Name fehlt'); else if(name.length > 40) err.push('Name ist zu lang (max. 40 Zeichen)');
+  if(!Number.isInteger(p.price) || p.price < 0 || p.price > 100000) err.push('Preis ungültig (0 bis 1.000 €)');
+  if(!VATS.includes(p.vat)) err.push('Steuersatz muss 19 % oder 7 % sein');
+  if(!CATS.some(c => c.id === p.cat && c.id !== 'fav')) err.push('Kategorie fehlt');
+  if(!p.stations || !p.stations.length) err.push('Mindestens eine Theke wählen, an der es verkauft wird');
+  if((p.fav || []).some(s => !p.stations.includes(s))) err.push('Schnellwahl nur an Theken, die es auch verkaufen');
+  if(others && others.some(o => o.id !== p.id && o.active && p.active && o.name.trim().toLowerCase() === name.toLowerCase() && (o.sub || '') === (p.sub || ''))) err.push('Ein Getränk mit diesem Namen gibt es schon');
+  if(p.variants && p.variants.some(v => v.length > 30)) err.push('Sorten dürfen höchstens 30 Zeichen haben');
+  return err;
+}
+// Neue Kennung aus dem Namen: „Gin Tonic“ → gintonic, bei Gleichheit gintonic2 …
+function newProductId(name, others){
+  const base = (String(name || '').toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
+    .replace(/[^a-z0-9]+/g, '').slice(0, 20)) || 'getraenk';
+  const ids = new Set((others || []).map(o => o.id));
+  let id = base.length < 2 ? base + 'x' : base, n = 2;
+  while(ids.has(id)) id = base.slice(0, 20) + n++;
+  return id;
+}
+// Euro-Eingabe („3,50“, „3.5“, „4“) in Cent; null bei Unsinn
+function parseEuro(s){
+  const t = String(s == null ? '' : s).trim().replace(/\s|€/g, '').replace(',', '.');
+  if(!/^\d{1,4}(\.\d{0,2})?$/.test(t)) return null;
+  return Math.round(parseFloat(t) * 100);
+}
+// Unterschiede zweier Kartenstände für das Änderungsprotokoll (nur Felder, die sich geändert haben)
+function productDiff(a, b){
+  const keys = new Set([...Object.keys(a || {}), ...Object.keys(b || {})]);
+  const out = {};
+  keys.forEach(k => { if(JSON.stringify((a || {})[k]) !== JSON.stringify((b || {})[k])) out[k] = [(a || {})[k], (b || {})[k]]; });
+  return out;
+}
 const USERS = ['Alex','Jana','Mo','Sam','Kim','Robin'];
 const DEV = {
   wn1:{name:'Why Not · Kasse 1', short:'Why Not 1', station:'whynot', drawer:'whynot'},
@@ -82,7 +166,7 @@ const placeLabel = pl => pl === 'AW' ? 'Abholung Why Not' : pl === 'AK' ? 'Abhol
 const placeShort = pl => pl === 'AW' || pl === 'AK' ? 'Abh.' : pl;
 const areaOf = pl => (pl[0] === 'K' || pl === 'AK') ? 'kerle' : 'whynot';
 const placeSort = pl => pl[0] === 'W' ? +pl.slice(1) : pl[0] === 'K' ? 100 + +pl.slice(1) : 200;
-function prepOf(p, place, ev){ return (p.cat === 'heiss' && ev.kaffeeOpen) ? 'kaffee' : areaOf(place); }
+function prepOf(p, place, ev){ return (p && p.cat === 'heiss' && ev.kaffeeOpen) ? 'kaffee' : areaOf(place); }
 function oStatus(o){ return o.served ? 'served' : o.lines.every(l => l.done) ? 'ready' : 'paid'; }
 const ST_LABEL = {paid:'Offen', ready:'Fertig', served:'Auf dem Tisch'};
 
@@ -96,7 +180,7 @@ function mulberry32(a){ return function(){ a |= 0; a = a + 0x6D2B79F5 | 0; let t
    - Belege sind von Natur aus nur anhängbar, nie änderbar (GoBD-freundlich) */
 const SCHEMA = 3;
 // App-Version: steht im Tab „Abend“ und wird dem Server gemeldet (Support: welches Tablet hat welchen Stand?)
-const APP_VERSION = '2026.12.14';
+const APP_VERSION = '2026.12.14b';
 // Jede Kasse zählt ihre eigenen Belegnummern. Dadurch gibt es offline keine Kollision zwischen Tablets.
 const DEVCODE = {wn1:'WN1', wn2:'WN2', kerle:'KER', kaffee:'KAF'};
 const receiptId = (dev, n) => DEVCODE[dev] + '-' + n;
@@ -157,7 +241,7 @@ const REDUCE = {
   setting(S, e, d){
     S.ev[d.k] = d.v;
     // offene Heißgetränke neu verteilen, wenn die Kaffeebar auf- oder zumacht
-    if(d.k === 'kaffeeOpen') S.orders.forEach(o => o.lines.forEach(l => { if(!l.done) l.prep = prepOf(PM[l.pid], o.place, S.ev); }));
+    if(d.k === 'kaffeeOpen') S.orders.forEach(o => o.lines.forEach(l => { if(!l.done) l.prep = prepOf(prod(l.pid), o.place, S.ev); }));
   },
   drawerMove(S, e, d){
     const dr = S.drawers[d.dk], m = {dir:d.dir, amt:d.amt, reason:d.reason, ts:e.ts, user:e.user};
@@ -305,5 +389,5 @@ function seedEvents(){
   return out;
 }
 
-return {CATS, TAP, P, PM, SUM_ORDER, FAV, USERS, DEV, STATION, DRAWER, PAYNAME, DENOMS, EUR, NUM, esc, hm, hms, sum, lineName, isMulti, placeLabel, placeShort, areaOf, placeSort, prepOf, oStatus, ST_LABEL, mulberry32, SCHEMA, DEVCODE, receiptId, uid, initialState, findOrder, REDUCE, evOrder, reduce, seedEvents, APP_VERSION, lateFor, drawerActive, dStats, vatSplit, dayStats};
+return {CATS, TAP, P, PM, SUM_ORDER, FAV, USERS, DEV, STATION, DRAWER, PAYNAME, DENOMS, EUR, NUM, esc, hm, hms, sum, lineName, isMulti, placeLabel, placeShort, areaOf, placeSort, prepOf, oStatus, ST_LABEL, mulberry32, SCHEMA, DEVCODE, receiptId, uid, initialState, findOrder, REDUCE, evOrder, reduce, seedEvents, APP_VERSION, lateFor, STATIONS, VATS, BUILTIN, setProducts, prod, assortmentFor, favsFor, validateProduct, newProductId, parseEuro, productDiff, drawerActive, dStats, vatSplit, dayStats};
 });

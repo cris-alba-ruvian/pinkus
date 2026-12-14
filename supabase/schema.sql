@@ -26,13 +26,17 @@ insert into pinkus.settings (id) values (true) on conflict do nothing;
 
 create table if not exists pinkus.devices (
   id         uuid primary key default gen_random_uuid(),
-  kasse      text not null check (kasse in ('wn1', 'wn2', 'kerle', 'kaffee')),
+  kasse      text not null check (kasse in ('wn1', 'wn2', 'kerle', 'kaffee', 'buero')),
   name       text not null default '',
   token_hash text not null unique,                    -- nur der SHA-256-Hash, nie das Token selbst
   active     boolean not null default true,
   created_at timestamptz not null default now(),
   last_seen  timestamptz
 );
+
+-- „buero“: Laptop/Tablet nur für die Verwaltung (Getränkekarte), bucht nie selbst
+alter table pinkus.devices drop constraint if exists devices_kasse_check;
+alter table pinkus.devices add constraint devices_kasse_check check (kasse in ('wn1', 'wn2', 'kerle', 'kaffee', 'buero'));
 
 create table if not exists pinkus.events (
   seq         bigint generated always as identity primary key,
@@ -122,7 +126,7 @@ begin
   if extensions.crypt(coalesce(p_code, ''), h) <> h then
     raise exception 'Kopplungscode falsch' using errcode = '28000';
   end if;
-  if p_kasse not in ('wn1', 'wn2', 'kerle', 'kaffee') then
+  if p_kasse not in ('wn1', 'wn2', 'kerle', 'kaffee', 'buero') then
     raise exception 'Unbekannte Kasse' using errcode = '22023';
   end if;
   tok := encode(extensions.gen_random_bytes(32), 'hex');
@@ -141,6 +145,9 @@ begin
   d := pinkus.device_for(p_token);
   if jsonb_typeof(p_events) is distinct from 'array' or jsonb_array_length(p_events) > 500 then
     raise exception 'Ungültige Ereignisliste' using errcode = '22023';
+  end if;
+  if d.kasse = 'buero' and jsonb_array_length(p_events) > 0 then
+    raise exception 'Ein Büro-Gerät bucht nicht' using errcode = '42501';
   end if;
   -- Ein Tablet bucht nur als seine eigene Kasse. So bleiben Belegnummern pro Kasse eindeutig.
   if exists (select 1 from jsonb_array_elements(p_events) e where e ->> 'dev' is distinct from d.kasse) then
@@ -206,6 +213,10 @@ create table if not exists pinkus.staff (
   active     boolean not null default true,
   updated_at timestamptz not null default now()
 );
+-- Rolle: „service“ verkauft, „leitung“ darf zusätzlich die Getränkekarte pflegen
+alter table pinkus.staff add column if not exists role text not null default 'service';
+alter table pinkus.staff drop constraint if exists staff_role_check;
+alter table pinkus.staff add constraint staff_role_check check (role in ('service', 'leitung'));
 
 -- PBKDF2-HMAC-SHA256 nach RFC 8018 (ein Block, 32 Byte), identisch zu WebCrypto im Browser
 create or replace function pinkus.pbkdf2_sha256(p_pw text, p_salt bytea, p_iter integer) returns bytea
@@ -265,6 +276,17 @@ begin
   return btrim(p_name) || ' gesperrt';
 end $$;
 
+-- Rolle setzen (im SQL Editor): select pinkus.staff_role('Alex', 'leitung');   zurück: 'service'
+create or replace function pinkus.staff_role(p_name text, p_role text) returns text
+language plpgsql set search_path = '' as $$
+begin
+  update pinkus.staff set role = p_role, updated_at = now() where name = btrim(p_name);
+  if not found then
+    raise exception 'Keine Person mit dem Namen %', p_name;
+  end if;
+  return btrim(p_name) || ' hat jetzt die Rolle ' || p_role;
+end $$;
+
 -- Für gekoppelte Tablets: aktive Personen mit PIN-Hashes (nie die PINs selbst)
 create or replace function public.pinkus_staff(p_token text)
 returns jsonb
@@ -275,10 +297,122 @@ begin
   d := pinkus.device_for(p_token);
   return jsonb_build_object(
     'staff', coalesce((select jsonb_agg(jsonb_build_object('name', name, 'salt', encode(pin_salt, 'hex'),
-                                                           'hash', encode(pin_hash, 'hex'), 'iter', iterations)
+                                                           'hash', encode(pin_hash, 'hex'), 'iter', iterations, 'role', role)
                                         order by name)
                          from pinkus.staff where active), '[]'::jsonb),
     'version', (select coalesce(extract(epoch from max(updated_at)), 0)::text || ':' || count(*) from pinkus.staff));
+end $$;
+
+-- ---------- Getränkekarte ----------
+-- Die Leitung pflegt die Karte in der App (Bereich „Verwaltung“), jederzeit, auch tagsüber vom Büro-Laptop.
+-- Alle Tablets holen sie beim Abgleich. Getränke werden nie gelöscht, nur deaktiviert.
+-- Jede Änderung steht unveränderlich im Änderungsprotokoll (wer, wann, vorher, nachher).
+create table if not exists pinkus.products (
+  id         text primary key check (id ~ '^[a-z0-9_-]{2,24}$'),
+  data       jsonb not null,                          -- Name, Preis (Cent), Steuersatz, Kategorie, Theken, Zubereitung …
+  active     boolean not null default true,
+  sort       integer not null default 0,
+  updated_at timestamptz not null default now(),
+  updated_by text
+);
+
+create table if not exists pinkus.product_log (
+  id         bigint generated always as identity primary key,
+  product_id text not null,
+  by_name    text not null,
+  device_id  uuid references pinkus.devices (id),
+  old        jsonb,                                   -- null = neu angelegt
+  new        jsonb not null,
+  at         timestamptz not null default now()
+);
+drop trigger if exists product_log_immutable on pinkus.product_log;
+create trigger product_log_immutable before update or delete on pinkus.product_log
+  for each row execute function pinkus.forbid_change();
+
+create or replace function public.pinkus_products(p_token text)
+returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  d pinkus.devices;
+begin
+  d := pinkus.device_for(p_token);
+  return jsonb_build_object(
+    'products', coalesce((select jsonb_agg(p.data || jsonb_build_object('id', p.id, 'active', p.active, 'sort', p.sort)
+                                           order by p.sort, p.id) from pinkus.products p), '[]'::jsonb),
+    'version', (select coalesce(extract(epoch from max(updated_at)), 0)::text || ':' || count(*) from pinkus.products));
+end $$;
+
+-- Letzte Änderungen an der Karte (für die Verwaltung)
+create or replace function public.pinkus_product_log(p_token text, p_limit integer default 50)
+returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  d pinkus.devices;
+begin
+  d := pinkus.device_for(p_token);
+  return coalesce((select jsonb_agg(jsonb_build_object('id', l.product_id, 'by', l.by_name, 'old', l.old, 'new', l.new,
+                                                     'at', (extract(epoch from l.at) * 1000)::bigint) order by l.id desc)
+                     from (select * from pinkus.product_log order by id desc
+                            limit least(greatest(coalesce(p_limit, 50), 1), 200)) l), '[]'::jsonb);
+end $$;
+
+-- Speichern: nur aktive Personen mit Rolle „leitung“; die PIN wird hier auf dem Server geprüft.
+-- p_products: Liste von Getränken (beim allerersten Speichern die ganze eingebaute Karte).
+create or replace function public.pinkus_products_save(p_token text, p_user text, p_pin text, p_products jsonb)
+returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  d        pinkus.devices;
+  st       pinkus.staff;
+  e        jsonb;
+  v_id     text;
+  v_data   jsonb;
+  v_active boolean;
+  v_sort   integer;
+  cur      pinkus.products;
+begin
+  d := pinkus.device_for(p_token);
+  select * into st from pinkus.staff where name = btrim(coalesce(p_user, '')) and active;
+  if not found or st.role <> 'leitung' then
+    perform pg_sleep(0.4);
+    raise exception 'Nur die Leitung darf die Getränkekarte ändern' using errcode = '42501';
+  end if;
+  if pinkus.pbkdf2_sha256(coalesce(p_pin, ''), st.pin_salt, st.iterations) <> st.pin_hash then
+    perform pg_sleep(0.4);
+    raise exception 'PIN falsch' using errcode = '28P01';
+  end if;
+  if jsonb_typeof(p_products) is distinct from 'array' or jsonb_array_length(p_products) not between 1 and 300 then
+    raise exception 'Ungültige Getränkeliste' using errcode = '22023';
+  end if;
+
+  for e in select * from jsonb_array_elements(p_products) loop
+    v_id := e ->> 'id';
+    if coalesce(v_id, '') !~ '^[a-z0-9_-]{2,24}$'
+       or length(btrim(coalesce(e ->> 'name', ''))) not between 1 and 40
+       or coalesce(e ->> 'price', '') !~ '^[0-9]{1,6}$' or (e ->> 'price')::int > 100000
+       or coalesce(e ->> 'vat', '') not in ('19', '7')
+       or coalesce(e ->> 'cat', '') not in ('bier', 'wein', 'aperitif', 'soft', 'heiss', 'snack')
+       or jsonb_typeof(e -> 'stations') is distinct from 'array' or jsonb_array_length(e -> 'stations') = 0
+       or coalesce(e ->> 'active', 'true') not in ('true', 'false')
+       or coalesce(e ->> 'sort', '0') !~ '^-?[0-9]{1,6}$'
+       or length(e::text) > 4000 then
+      raise exception 'Getränk „%“ ist unvollständig oder ungültig', coalesce(e ->> 'name', v_id) using errcode = '22023';
+    end if;
+    v_active := coalesce((e ->> 'active')::boolean, true);
+    v_sort := coalesce((e ->> 'sort')::int, 0);
+    v_data := e - 'id' - 'active' - 'sort';
+    select * into cur from pinkus.products where id = v_id;
+    if not found then
+      insert into pinkus.products (id, data, active, sort, updated_by) values (v_id, v_data, v_active, v_sort, st.name);
+      insert into pinkus.product_log (product_id, by_name, device_id, old, new) values (v_id, st.name, d.id, null, e);
+    elsif cur.data is distinct from v_data or cur.active is distinct from v_active or cur.sort is distinct from v_sort then
+      update pinkus.products set data = v_data, active = v_active, sort = v_sort, updated_at = now(), updated_by = st.name
+       where id = v_id;
+      insert into pinkus.product_log (product_id, by_name, device_id, old, new)
+      values (v_id, st.name, d.id, cur.data || jsonb_build_object('id', cur.id, 'active', cur.active, 'sort', cur.sort), e);
+    end if;
+  end loop;
+  return public.pinkus_products(p_token);
 end $$;
 
 -- ---------- Gerätestatus (Abschluss über alle Kassen, Support) ----------
@@ -387,6 +521,12 @@ revoke execute on function public.pinkus_log(text, jsonb) from public;
 grant execute on function public.pinkus_hello(text, text, integer) to anon, authenticated;
 grant execute on function public.pinkus_devices(text) to anon, authenticated;
 grant execute on function public.pinkus_log(text, jsonb) to anon, authenticated;
+revoke execute on function public.pinkus_products(text) from public;
+revoke execute on function public.pinkus_product_log(text, integer) from public;
+revoke execute on function public.pinkus_products_save(text, text, text, jsonb) from public;
+grant execute on function public.pinkus_products(text) to anon, authenticated;
+grant execute on function public.pinkus_product_log(text, integer) to anon, authenticated;
+grant execute on function public.pinkus_products_save(text, text, text, jsonb) to anon, authenticated;
 
 -- =====================================================================
 -- Nach dem Ausführen einmalig den Kopplungscode setzen (mind. 8 Zeichen):
@@ -394,6 +534,8 @@ grant execute on function public.pinkus_log(text, jsonb) to anon, authenticated;
 -- Personal anlegen bzw. PIN ändern (4–8 Ziffern), Person sperren:
 --   select pinkus.staff_set('Alex', '482915');
 --   select pinkus.staff_disable('Alex');
+-- Rolle „Leitung“ (darf die Getränkekarte pflegen) bzw. zurück zu „service“:
+--   select pinkus.staff_role('Alex', 'leitung');
 --   select name, active, updated_at from pinkus.staff order by name;
 -- Ein Tablet sperren:
 --   update pinkus.devices set active = false where name = 'Kerle-iPad';

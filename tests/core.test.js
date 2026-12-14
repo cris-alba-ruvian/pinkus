@@ -215,3 +215,89 @@ test('Beispielabend ist in sich stimmig', () => {
   assert.equal(ds.bar + ds.karte, ds.gross);
   assert.equal(ds.vat.reduce((s, v) => s + v.gross, 0), ds.gross);
 });
+
+// ---------- Getränkekarte ----------
+test('Eingebaute Karte: Kaffeebar verkauft nur ihr Sortiment, Schnellwahl stimmt', () => {
+  C.setProducts(C.BUILTIN);
+  const kaffee = C.assortmentFor('kaffee').map(p => p.id);
+  assert.ok(kaffee.includes('capp') && kaffee.includes('pro01'));
+  assert.ok(!kaffee.includes('pils03'));
+  assert.deepEqual(C.favsFor('kaffee').map(p => p.id).sort(), C.FAV.kaffee.slice().sort());
+});
+
+test('Neue Karte ersetzt die alte, P und PM bleiben dieselben Objekte', () => {
+  const P = C.P, PM = C.PM;
+  const gin = {id:'gintonic', cat:'aperitif', name:'Gin Tonic', price:850, vat:19, stations:['bar'], fav:['bar'], sort:5};
+  C.setProducts([...C.BUILTIN.map(p => p.id === 'pils03' ? {...p, price:380} : p), gin]);
+  assert.equal(C.P, P);
+  assert.equal(C.PM, PM);
+  assert.equal(PM.pils03.price, 380);
+  assert.equal(PM.gintonic.sum, 'Aperitif');
+  assert.equal(C.P[0].id, 'pils03');         // sort 0
+  assert.equal(C.P[1].id, 'gintonic');       // sort 5
+  C.setProducts(C.BUILTIN);
+});
+
+test('Deaktiviertes Getränk verschwindet aus dem Verkauf, bleibt aber für alte Bestellungen bekannt', () => {
+  C.setProducts(C.BUILTIN.map(p => p.id === 'lillet' ? {...p, active:false} : p));
+  assert.ok(!C.assortmentFor('bar').some(p => p.id === 'lillet'));
+  assert.equal(C.prod('lillet').name, 'Lillet Wildberry');
+  C.setProducts(C.BUILTIN);
+});
+
+test('Unbekanntes Getränk in einer Bestellung bricht nichts ab', () => {
+  const s = sale('wn1', 1001, [{pid:'neu123', name:'Neu', variant:null, qty:1, price:500, vat:19}], 'bar',
+    {order:{place:'W1', name:'', lines:[{pid:'neu123', name:'Neu', variant:null, qty:1, prep:'whynot'}]}});
+  const S = C.reduce([s, ev('setting', 'kaffee', {k:'kaffeeOpen', v:false})]);
+  assert.equal(S.orders[0].lines[0].prep, 'whynot');
+  assert.equal(C.prod('neu123').unknown, true);
+});
+
+test('Alte Belege behalten Preis und Steuersatz nach einer Preisänderung', () => {
+  C.setProducts(C.BUILTIN);
+  const s = sale('wn1', 1001, [line('pils03', 2)]);
+  C.setProducts(C.BUILTIN.map(p => p.id === 'pils03' ? {...p, price:400} : p));
+  const S = C.reduce([s]);
+  assert.equal(S.receipts[0].total, 700);
+  assert.equal(C.dayStats(S).gross, 700);
+  C.setProducts(C.BUILTIN);
+});
+
+test('Getränk prüfen: Pflichtfelder, Steuer, Theken, doppelte Namen', () => {
+  const ok = {id:'gintonic', cat:'aperitif', name:'Gin Tonic', sub:'', price:850, vat:19, stations:['bar'], fav:[], active:true};
+  assert.deepEqual(C.validateProduct(ok, C.BUILTIN), []);
+  assert.ok(C.validateProduct({...ok, name:' '}).includes('Name fehlt'));
+  assert.ok(C.validateProduct({...ok, vat:16}).length);
+  assert.ok(C.validateProduct({...ok, price:-1}).length);
+  assert.ok(C.validateProduct({...ok, price:3.5}).length);
+  assert.ok(C.validateProduct({...ok, stations:[]}).length);
+  assert.ok(C.validateProduct({...ok, fav:['kaffee']}).length);
+  assert.ok(C.validateProduct({...ok, cat:'fav'}).length);
+  assert.ok(C.validateProduct({...ok, name:'cola', sub:'0,33'}, C.BUILTIN).includes('Ein Getränk mit diesem Namen gibt es schon'));
+});
+
+test('Kennung und Euro-Eingabe', () => {
+  assert.equal(C.newProductId('Gin Tonic', []), 'gintonic');
+  assert.equal(C.newProductId('Weißweinschorle', []), 'weissweinschorle');
+  assert.equal(C.newProductId('Cola', [{id:'cola'}, {id:'cola2'}]), 'cola3');
+  assert.equal(C.newProductId('!!', []), 'getraenk');
+  assert.equal(C.parseEuro('3,50'), 350);
+  assert.equal(C.parseEuro('4'), 400);
+  assert.equal(C.parseEuro('0,05 €'), 5);
+  assert.equal(C.parseEuro('3,555'), null);
+  assert.equal(C.parseEuro('abc'), null);
+  assert.equal(C.parseEuro(''), null);
+});
+
+test('Änderungsprotokoll zeigt nur geänderte Felder', () => {
+  assert.deepEqual(C.productDiff({name:'Cola', price:320}, {name:'Cola', price:350}), {price:[320, 350]});
+  assert.deepEqual(C.productDiff(null, {name:'Neu'}), {name:[undefined, 'Neu']});
+});
+
+test('Neues Getränk ohne Gruppe landet trotzdem in der Vorbereitungsliste', () => {
+  ['bier','wein','aperitif','soft','heiss','snack'].forEach(cat => {
+    C.setProducts([...C.BUILTIN, {id:'neu' + cat, cat, name:'Neu', price:100, vat:19, stations:['bar'], sum:''}]);
+    assert.ok(C.SUM_ORDER.includes(C.PM['neu' + cat].sum), cat);
+  });
+  C.setProducts(C.BUILTIN);
+});

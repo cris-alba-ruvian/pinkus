@@ -237,6 +237,30 @@ small,.t-sub,.eyebrow,.tag,.pill,.badge,.fine,.legend{letter-spacing:.01em}
 .syncline b{color:var(--fg);font-weight:600}
 .linkbtn{all:unset;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
 .warncard{box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--danger) 60%,transparent)}
+.verwaltung .pgroup{margin-bottom:18px}
+.verwaltung .pgroup h3{margin:0 0 6px;font-size:15px;color:var(--muted);font-weight:600}
+.prow{display:grid;grid-template-columns:1fr auto 52px 84px;gap:12px;align-items:center;width:100%;text-align:left;padding:12px 14px;margin:0 0 6px;border:0;border-radius:12px;background:var(--card,rgba(255,255,255,.04));color:inherit;font:inherit;cursor:pointer;box-shadow:inset 3px 0 0 var(--cc)}
+.prow.off{opacity:.55}
+.prow .pn small{display:block;color:var(--muted);font-size:13px}
+.prow .pt{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.prow .pv{color:var(--muted);text-align:right;font-size:13px}
+.prow .pp{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
+.tag.fav{background:color-mix(in srgb,var(--accent) 22%,transparent)}
+.pform{display:grid;gap:12px}
+.pform .g2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.pform .g3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px}
+.pform fieldset{border:1px solid color-mix(in srgb,var(--fg) 14%,transparent);border-radius:12px;padding:8px 12px;margin:0}
+.pform legend{font-size:13px;color:var(--muted);padding:0 4px}
+.pform select,.pform textarea{width:100%;box-sizing:border-box;font:inherit;color:inherit;background:transparent;border:1px solid color-mix(in srgb,var(--fg) 18%,transparent);border-radius:10px;padding:10px}
+.pform select option{color:#000}
+.pform .field{margin:0}
+.chk-row{display:flex;gap:10px;align-items:center;padding:6px 0;cursor:pointer}
+.chk-row input{width:20px;height:20px;accent-color:var(--accent)}
+.pform details.more{border-top:1px solid color-mix(in srgb,var(--fg) 10%,transparent);padding-top:10px}
+.pform details.more summary{cursor:pointer;color:var(--muted);margin-bottom:10px}
+.pform details.more > *:not(summary){margin-bottom:12px}
+.note.bad{background:color-mix(in srgb,var(--danger) 18%,transparent);margin:0}
+@media (max-width:640px){.pform .g2,.pform .g3{grid-template-columns:1fr}.prow{grid-template-columns:1fr 70px}.prow .pt,.prow .pv{display:none}}
 .peerlist,.loglist{margin:0;padding-left:20px;display:grid;gap:8px}
 .loglist{padding-left:0;list-style:none;font-size:14px}
 .loglist li{padding:8px 0;border-bottom:1px solid color-mix(in srgb,var(--fg) 10%,transparent);word-break:break-word}
@@ -611,7 +635,7 @@ if(!window.PinkusCore){
 
 /* Stammdaten, Ereignisse und Berechnungen stehen in js/core.js (testbar ohne Browser) */
 const {CATS, TAP, P, PM, SUM_ORDER, FAV, USERS, DEV, STATION, DRAWER, PAYNAME, DENOMS, EUR, NUM, esc, hm, hms, sum, lineName, isMulti, placeLabel, placeShort, areaOf, placeSort, prepOf, oStatus, ST_LABEL, mulberry32, SCHEMA, DEVCODE, receiptId, uid, initialState, findOrder, REDUCE, evOrder, reduce, seedEvents} = window.PinkusCore;
-const C = window.PinkusCore, {vatSplit, APP_VERSION} = C;
+const C = window.PinkusCore, {vatSplit, APP_VERSION, prod, STATIONS, BUILTIN, validateProduct, newProductId, parseEuro, productDiff} = C;
 
 /* ================= Fehlerprotokoll ================= */
 /* Abstürze, Speicherfehler und Server-Fehler werden auf dem Tablet gesammelt (max. 100) und beim nächsten
@@ -812,6 +836,8 @@ async function syncNow(){
   const before = SYNC.state + pendingCount();
   try {
     try { await refresh(); } catch(e){}
+    // 0) Karte zuerst: Bestellungen anderer Kassen können schon neue Getränke enthalten
+    try { await refreshProducts(); } catch(e){ console.warn('Pinkus: Karte nicht abgerufen', e.message); }
     // 1) Ausstehendes hochladen, in Paketen und in Buchungsreihenfolge
     let out = EV.filter(e => !e.seq).sort((a, b) => a.ts - b.ts);
     while(out.length){
@@ -832,6 +858,7 @@ async function syncNow(){
     try { await refreshStaff(); } catch(e){ console.warn('Pinkus: Personal nicht abgerufen', e.message); }
     await sayHello();
     await sendLog();
+    if(office()) render();
     SYNC.state = 'live'; SYNC.fails = 0; SYNC.last = Date.now(); SYNC.error = '';
   } catch(err){
     SYNC.fails++;
@@ -913,7 +940,8 @@ async function pairDevice(f){
     rebuild();
     if(bc) bc.postMessage({t:'mode'});
   });
-  U.dev = SY.kasse; try { localStorage.setItem(DEVKEY, SY.kasse); } catch(e){}
+  if(DEV[SY.kasse]){ U.dev = SY.kasse; try { localStorage.setItem(DEVKEY, SY.kasse); } catch(e){} }
+  writeJSON(KARTEKEY, null); applyKarte(); U.view = office() ? 'verwaltung' : 'kasse';
   SYNC.state = 'verbinde';
   await syncNow();
   connectRealtime();
@@ -924,6 +952,7 @@ async function unpairDevice(){
     if(!memoryOnly) await IDB.replaceAll(seed);
     EV = seed; SY = null; saveSync(); rebuild();
     STAFF = emptyStaff(); try { localStorage.removeItem(STAFFKEY); } catch(e){}
+    writeJSON(KARTEKEY, null); applyKarte(); ADMIN = null;
     if(bc) bc.postMessage({t:'mode'});
   });
   if(SYNC.ws) try { SYNC.ws.close(); } catch(e){}
@@ -980,7 +1009,45 @@ function pinFailed(name){
   all[name] = l; setPinLocks(all);
 }
 function pinOk(name){ const all = pinLocks(); delete all[name]; setPinLocks(all); }
+/* ================= Getränkekarte & Verwaltung ================= */
+/* Live: die Karte kommt vom Server (pinkus_products) und wird hier zwischengespeichert, damit die Kasse auch
+   ohne WLAN mit der letzten Karte startet. Hat der Server noch keine Karte, gilt die eingebaute.
+   Demo: Änderungen bleiben in diesem Browser. Ändern darf nur die Rolle „Leitung“; im Live-Betrieb prüft der
+   Server dafür noch einmal die PIN (sie bleibt nur im Arbeitsspeicher, bis zum Abmelden). */
+const KARTEKEY = 'pinkus-karte', KARTEDEMO = 'pinkus-karte-demo', PLOGDEMO = 'pinkus-karte-protokoll';
+const readJSON = (k, def) => { try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return v == null ? def : v; } catch(e){ return def; } };
+const writeJSON = (k, v) => { try { if(v == null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch(e){} };
+const KARTE = {version:'', source:'eingebaut', at:null};
+function applyKarte(){
+  const c = live() ? readJSON(KARTEKEY, null) : readJSON(KARTEDEMO, null);
+  if(c && Array.isArray(c.list) && c.list.length){
+    C.setProducts(c.list); KARTE.version = c.version || ''; KARTE.source = live() ? 'server' : 'demo'; KARTE.at = c.at || null;
+  } else { C.setProducts(BUILTIN); KARTE.version = (c && c.version) || ''; KARTE.source = 'eingebaut'; KARTE.at = null; }
+}
+// true, wenn sich die Karte geändert hat
+async function refreshProducts(force){
+  if(!live()) return false;
+  const res = await optRpc('pinkus_products', {p_token:SY.token});
+  if(!res || !Array.isArray(res.products)) return false;
+  if(!force && res.version === KARTE.version && (res.products.length ? KARTE.source === 'server' : KARTE.source === 'eingebaut')) return false;
+  writeJSON(KARTEKEY, {version:res.version, list:res.products, at:Date.now()});
+  applyKarte();
+  return true;
+}
+const office = () => live() && SY.kasse === 'buero';
+const kasseName = k => k === 'buero' ? 'Büro · Verwaltung' : (DEV[k] ? DEV[k].name : k);
+function staffRole(name){
+  if(!name) return '';
+  if(!live()) return name === 'Alex' ? 'leitung' : 'service'; // Demo: Alex ist die Leitung
+  const st = STAFF.list.find(x => x.name === name);
+  return st && st.role === 'leitung' ? 'leitung' : 'service';
+}
+const isLeitung = () => !!U.user && staffRole(U.user) === 'leitung';
+let ADMIN = null; // {name, pin} der angemeldeten Leitung, nur im Arbeitsspeicher
+
 const waitText = sec => sec >= 60 ? `${Math.ceil(sec / 60)} min` : `${sec} s`;
+
+applyKarte();
 
 /* ================= Zustand ================= */
 const DEVKEY = 'foyerkasse-geraet';
@@ -1019,16 +1086,12 @@ if(bc) bc.onmessage = m => {
 };
 
 /* ================= Berechnungen ================= */
-function assortment(dev){
-  const st = DEV[dev].station;
-  if(st === 'kaffee') return P.filter(p => ['heiss','soft','snack'].includes(p.cat) || p.id === 'pro01' || p.id === 'pro02');
-  return P;
-}
-function favFor(dev){ return FAV[DEV[dev].station === 'kaffee' ? 'kaffee' : 'bar']; }
+// Was diese Kasse verkauft, kommt aus der Getränkekarte (Theke „bar“ = Why Not/Kerle oder „kaffee“)
+const stationOf = dev => DEV[dev] && DEV[dev].station === 'kaffee' ? 'kaffee' : 'bar';
+function assortment(dev){ return C.assortmentFor(stationOf(dev)); }
 function productsFor(cat){
-  const as = assortment(U.dev);
-  if(cat === 'fav'){ const ids = favFor(U.dev); return ids.map(id => PM[id]).filter(p => as.includes(p)); }
-  return as.filter(p => p.cat === cat);
+  if(cat === 'fav') return C.favsFor(stationOf(U.dev));
+  return assortment(U.dev).filter(p => p.cat === cat);
 }
 function cartTotal(){ return sum(U.cart, c => PM[c.pid].price * c.qty); }
 function placeTaken(pl){ return S.orders.find(o => o.place === pl) || null; }
@@ -1204,9 +1267,9 @@ function topHTML(){
   const open = S.orders.filter(o => !o.served).length;
   const tab = (id, label, extra = '') => `<button class="tab ${U.view === id ? 'on' : ''}" data-a="nav" data-v="${id}" ${U.view === id ? 'aria-current="page"' : ''}>${label}${extra}</button>`;
   return `<header class="top">
-    <button class="devchip" data-a="device" aria-label="Tablet wechseln"><span class="mark" aria-hidden="true"></span><span><b>${d.name}</b></span></button>
+    <button class="devchip" data-a="device" aria-label="Tablet wechseln"><span class="mark" aria-hidden="true"></span><span><b>${office() ? kasseName('buero') : d.name}</b></span></button>
     <nav class="tabs" aria-label="Bereiche">
-      ${tab('kasse','Kasse')}${tab('pause','Pause', open ? ` <span class="badge">${open}</span>` : '')}${tab('belege','Belege')}${tab('abend','Abend')}
+      ${office() ? tab('verwaltung','Getränkekarte') : tab('kasse','Kasse') + tab('pause','Pause', open ? ` <span class="badge">${open}</span>` : '') + tab('belege','Belege') + tab('abend','Abend') + (isLeitung() ? tab('verwaltung','Verwaltung') : '')}
     </nav>
     <div class="showinfo"><b data-clock>${hm(Date.now())}</b><small data-pause>${pauseInfo()}</small></div>
     ${syncPill()}
@@ -1227,6 +1290,7 @@ function syncPill(){
 }
 
 function viewHTML(){
+  if(office() || U.view === 'verwaltung') return isLeitung() ? verwaltungHTML() : noAccessHTML();
   if(U.view === 'pause') return pauseHTML();
   if(U.view === 'belege') return belegeHTML();
   if(U.view === 'abend') return abendHTML();
@@ -1403,12 +1467,12 @@ function summenHTML(f){
   const rows = Object.values(agg);
   if(!rows.length) return `<p class="empty">Nichts vorzubereiten für ${f === 'alle' ? 'heute' : STATION[f]}.</p>`;
   const totalAll = sum(rows, r => r.total), openAll = sum(rows, r => r.open);
-  const groups = SUM_ORDER.map(g => ({g, rows: rows.filter(r => PM[r.pid].sum === g).sort((a, b) => P.indexOf(PM[a.pid]) - P.indexOf(PM[b.pid]))})).filter(x => x.rows.length);
+  const groups = SUM_ORDER.map(g => ({g, rows: rows.filter(r => prod(r.pid).sum === g).sort((a, b) => P.indexOf(prod(a.pid)) - P.indexOf(prod(b.pid)))})).filter(x => x.rows.length);
   return `<p class="muted" style="margin:0 0 10px"><b style="color:var(--fg)">${openAll}</b> von ${totalAll} noch vorzubereiten</p>
-  <div class="sums">${groups.map(({g, rows}) => `<section class="sgroup" style="--cc:var(--c-${PM[rows[0].pid].cat})">
+  <div class="sums">${groups.map(({g, rows}) => `<section class="sgroup" style="--cc:var(--c-${prod(rows[0].pid).cat})">
     <h3>${g}<span>${sum(rows, r => r.open) ? sum(rows, r => r.open) + ' offen' : 'fertig'}</span></h3>
     ${rows.map(r => {
-      const p = PM[r.pid], pct = Math.round((r.total - r.open) / r.total * 100);
+      const p = prod(r.pid), pct = Math.round((r.total - r.open) / r.total * 100);
       const vars = Object.entries(r.variants);
       return `<div class="srow"><div class="sn">${p.name}</div><div class="sc ${r.open ? '' : 'done'}">${r.open || '✓'}</div>
         ${vars.length ? `<div class="vars">${vars.map(([v, x]) => `<span><em>${x.total}×</em> ${esc(v)}</span>`).join('')}</div>` : ''}
@@ -1512,12 +1576,124 @@ function abendHTML(){
   </section>`;
 }
 
+/* ---------- Verwaltung: Getränkekarte ---------- */
+function noAccessHTML(){
+  return `<section class="scroll"><div class="card"><b>Nur für die Leitung</b><p class="muted">Die Getränkekarte pflegt die Rolle „Leitung“. Bitte abmelden und als Leitung anmelden.</p>${office() ? connCard() : ''}</div></section>`;
+}
+const stationShort = {bar:'Bar', kaffee:'Kaffee'};
+function karteSource(){
+  if(KARTE.source === 'server') return `Diese Karte gilt auf allen Kassen. Zuletzt vom Server geholt: ${KARTE.at ? new Date(KARTE.at).toLocaleString('de-DE', {dateStyle:'short', timeStyle:'short'}) : '–'}.`;
+  if(KARTE.source === 'demo') return 'Demo: Änderungen bleiben in diesem Browser.';
+  return live() ? 'Noch die eingebaute Karte. Beim ersten Speichern wird sie auf den Server übernommen und gilt dann auf allen Kassen.'
+    : 'Demo mit der eingebauten Karte. Änderungen bleiben in diesem Browser.';
+}
+function verwaltungHTML(){
+  const cats = CATS.filter(c => c.id !== 'fav');
+  const canEdit = !live() || SYNC.state === 'live';
+  const rows = p => `<button class="prow ${p.active ? '' : 'off'}" data-a="pEdit" data-v="${esc(p.id)}" style="--cc:var(--c-${p.cat})">
+      <span class="pn"><b>${esc(p.name)}</b>${p.sub ? `<small>${esc(p.sub)}</small>` : ''}</span>
+      <span class="pt">${p.stations.map(st => `<span class="tag ${p.fav.includes(st) ? 'fav' : ''}" title="${p.fav.includes(st) ? 'in der Schnellwahl' : ''}">${stationShort[st]}${p.fav.includes(st) ? ' ★' : ''}</span>`).join('')}${p.active ? '' : '<span class="tag storno">nicht im Verkauf</span>'}</span>
+      <span class="pv">${p.vat} %</span><span class="pp">${EUR(p.price)}</span></button>`;
+  return `<section class="scroll verwaltung" data-keep="verwaltung">
+    <div>
+      <div class="sec-title"><h2>Getränkekarte</h2><p>${esc(karteSource())}</p></div>
+      <div class="actions" style="margin-bottom:14px"><button class="btn primary" data-a="pNew" ${canEdit ? '' : 'disabled'}>+ Neues Getränk</button>
+        ${live() ? `<button class="btn ghost" data-a="karteSync">Karte neu laden</button>` : ''}</div>
+      ${canEdit ? '' : '<p class="note" style="margin-top:0">Keine Verbindung zum Server. Die Karte lässt sich nur mit Verbindung ändern, damit alle Kassen dieselbe haben.</p>'}
+      ${cats.map(c => { const ps = P.filter(p => p.cat === c.id); return ps.length ? `<div class="pgroup"><h3>${c.name}</h3>${ps.map(rows).join('')}</div>` : ''; }).join('')}
+    </div>
+    <div>
+      <div class="sec-title"><h2>Letzte Änderungen</h2><p>Jede Änderung wird mit Name und Zeit festgehalten und lässt sich nicht löschen.</p></div>
+      <div class="card">${plogHTML()}</div>
+    </div>
+    ${office() ? `<div><div class="sec-title"><h2>Verbindung</h2></div><div class="cards3">${connCard()}</div></div>` : ''}
+  </section>`;
+}
+const FIELD_LABEL = {name:'Name', sub:'Zusatz', price:'Preis', vat:'MwSt', cat:'Kategorie', sum:'Gruppe', stations:'Theken', fav:'Schnellwahl',
+  variants:'Sorten', glass:'Glas', glassName:'Glas (Text)', amount:'Menge', steps:'Zubereitung', garnish:'Garnitur', allergens:'Allergene', note:'Hinweis', active:'Im Verkauf', sort:'Position'};
+function fmtVal(k, v){
+  if(v == null || v === '') return '–';
+  if(k === 'price') return EUR(v);
+  if(k === 'vat') return v + ' %';
+  if(k === 'active') return v ? 'ja' : 'nein';
+  if(Array.isArray(v)) return v.map(x => stationShort[x] || x).join(', ') || '–';
+  return String(v);
+}
+function plogHTML(){
+  if(U.plog === 'laden') return '<p class="muted" style="margin:0">Lade …</p>';
+  const list = Array.isArray(U.plog) ? U.plog : [];
+  if(!list.length) return '<p class="muted" style="margin:0">Noch keine Änderungen.</p>';
+  return `<ul class="loglist">${list.slice(0, 30).map(x => {
+    const d = productDiff(x.old, x.new); delete d.id;
+    const what = !x.old ? 'neu angelegt' : Object.keys(d).map(k => `${FIELD_LABEL[k] || k}: ${esc(fmtVal(k, d[k][0]))} → ${esc(fmtVal(k, d[k][1]))}`).join(' · ') || 'keine Änderung';
+    return `<li><span class="muted">${new Date(x.at).toLocaleString('de-DE', {dateStyle:'short', timeStyle:'short'})} · ${esc(x.by)}</span><br><b>${esc((x.new && x.new.name) || x.id)}</b>: ${what}</li>`;
+  }).join('')}</ul>`;
+}
+async function loadPlog(){
+  if(!live()){ U.plog = readJSON(PLOGDEMO, []); return; }
+  U.plog = 'laden';
+  try { const r = await optRpc('pinkus_product_log', {p_token:SY.token, p_limit:50}); U.plog = Array.isArray(r) ? r : []; }
+  catch(e){ U.plog = []; }
+  if(U.view === 'verwaltung') render();
+}
+// Formular <-> Getränk. Das Formular hält Texte, damit Eingaben beim Neuzeichnen nicht verloren gehen.
+function productForm(p){
+  return {id:p.id, name:p.name, sub:p.sub || '', price:p.price != null ? NUM(p.price) : '', vat:String(p.vat || 19), cat:p.cat || '', sum:p.sum || '',
+    st_bar:p.stations.includes('bar'), st_kaffee:p.stations.includes('kaffee'), fav_bar:p.fav.includes('bar'), fav_kaffee:p.fav.includes('kaffee'),
+    variants:(p.variants || []).join(', '), glass:p.glass || 'tumbler', glassName:p.glassName || '', amount:p.amount || '',
+    steps:(p.steps || []).join('\n'), garnish:p.garnish || '', allergens:p.allergens || '', note:p.note || '', active:p.active !== false, sort:p.sort};
+}
+function formProduct(f, old){
+  const stations = ['bar','kaffee'].filter(st => f['st_' + st]);
+  const price = parseEuro(f.price);
+  const p = {...(old || {}), id:f.id, name:f.name.trim(), sub:f.sub.trim(), price: price == null ? NaN : price, vat:+f.vat, cat:f.cat,
+    sum:f.sum, stations, fav:['bar','kaffee'].filter(st => f['fav_' + st] && stations.includes(st)),
+    glass:f.glass, glassName:f.glassName.trim(), amount:f.amount.trim(), steps:f.steps.split('\n').map(x => x.trim()).filter(Boolean),
+    garnish:f.garnish.trim(), allergens:f.allergens.trim(), note:f.note.trim(), active:!!f.active, sort:f.sort};
+  const vars = f.variants.split(',').map(x => x.trim()).filter(Boolean);
+  if(vars.length) p.variants = vars; else delete p.variants;
+  delete p.unknown;
+  return p;
+}
+const GLASS_NAMES = {pils:'Pilsglas', willi:'Willibecher', weizen:'Weizenglas', wein:'Weinglas', ballon:'Ballonglas', flute:'Sektflöte', tumbler:'Becher / Longdrink',
+  cup:'Tasse', tea:'Teetasse', espresso:'Espressotasse', latte:'Latte-Glas', bottle:'Flasche', plate:'Teller / Serviette'};
+function productSheet(){
+  const m = U.modal, f = m.f;
+  const inp = (k, label, extra = '') => `<label class="field"><span>${label}</span><input data-pf="${k}" type="text" value="${esc(f[k])}" ${extra}></label>`;
+  const chk = (k, label, dis) => `<label class="chk-row"><input type="checkbox" data-pf="${k}" ${f[k] ? 'checked' : ''} ${dis ? 'disabled' : ''}><span>${label}</span></label>`;
+  const sel = (k, label, opts) => `<label class="field"><span>${label}</span><select data-pf="${k}">${opts.map(([v, n]) => `<option value="${esc(v)}" ${String(f[k]) === String(v) ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
+  const old = m.isNew ? null : PM[f.id];
+  const priceChanged = old && parseEuro(f.price) !== old.price;
+  const body = `<div class="pform">
+    ${m.err && m.err.length ? `<div class="note bad">${m.err.map(esc).join('<br>')}</div>` : ''}
+    <div class="g2">${inp('name', 'Name *', 'maxlength="40" autocomplete="off"')}${inp('sub', 'Zusatz (z. B. „vom Fass · 0,3“)', 'maxlength="40" autocomplete="off"')}</div>
+    <div class="g3">${inp('price', 'Preis in € *', 'inputmode="decimal" autocomplete="off"')}
+      ${sel('vat', 'Mehrwertsteuer *', [['19', '19 % (Getränke)'], ['7', '7 % (Speisen)']])}
+      ${sel('cat', 'Kategorie *', [['', 'bitte wählen'], ...CATS.filter(c => c.id !== 'fav').map(c => [c.id, c.name])])}</div>
+    ${priceChanged ? `<p class="note" style="margin-top:0">Neuer Preis gilt sofort an allen Kassen, auch für Bons, die gerade offen sind. Bereits gebuchte Belege behalten ihren Preis.</p>` : ''}
+    <div class="g2"><fieldset><legend>Verkauf an</legend>${chk('st_bar', STATIONS.bar)}${chk('st_kaffee', STATIONS.kaffee)}</fieldset>
+      <fieldset><legend>Schnellwahl</legend>${chk('fav_bar', STATIONS.bar, !f.st_bar)}${chk('fav_kaffee', STATIONS.kaffee, !f.st_kaffee)}</fieldset></div>
+    ${inp('variants', 'Sorten zur Auswahl, mit Komma getrennt (optional, z. B. Teesorten)', 'autocomplete="off"')}
+    <details class="more" ${m.more ? 'open' : ''}><summary data-a="pMore">Infokarte für den Tresen (Glas, Zubereitung, Allergene)</summary>
+      <div class="g2">${sel('glass', 'Glas-Bild', Object.entries(GLASS_NAMES))}${inp('glassName', 'Glas (Text)', 'maxlength="60"')}</div>
+      <div class="g2">${inp('amount', 'Menge', 'maxlength="40"')}${sel('sum', 'Gruppe in der Vorbereitungsliste', [['', 'automatisch nach Kategorie'], ...SUM_ORDER.map(x => [x, x])])}</div>
+      <label class="field"><span>Zubereitung, ein Schritt pro Zeile</span><textarea data-pf="steps" rows="4">${esc(f.steps)}</textarea></label>
+      <div class="g2">${inp('garnish', 'Garnitur', 'maxlength="80"')}${inp('allergens', 'Allergene', 'maxlength="120"')}</div>
+      ${inp('note', 'Hinweis', 'maxlength="120"')}
+    </details>
+    ${chk('active', 'Im Verkauf (ausschalten statt löschen: alte Belege bleiben unverändert)')}
+    ${live() ? '<p class="fine">Speichern prüft der Server mit deiner PIN. Die Änderung wird protokolliert.</p>' : ''}
+  </div>`;
+  return sheet(m.isNew ? 'Neues Getränk' : esc(f.name || 'Getränk'), body,
+    `<button class="btn ghost" data-a="close">Abbrechen</button><button class="btn primary" data-a="pSave" ${m.busy ? 'disabled' : ''}>${m.busy ? 'Speichere …' : 'Speichern'}</button>`);
+}
+
 function connCard(){
   if(live()){
     const n = pendingCount();
     let host = SY.url; try { host = new URL(SY.url).host; } catch(e){}
     return `<div class="card">
-      <h3>${DEV[SY.kasse].name}</h3><p class="sub">Fest gekoppelt${SY.name ? ' · ' + esc(SY.name) : ''}</p>
+      <h3>${kasseName(SY.kasse)}</h3><p class="sub">Fest gekoppelt${SY.name ? ' · ' + esc(SY.name) : ''}</p>
       <dl class="kv">
         <dt>Status</dt><dd class="${SYNC.state === 'live' ? 'diff-ok' : SYNC.state === 'verbinde' ? '' : 'diff-bad'}">${syncLabel()}</dd>
         <dt>Zuletzt abgeglichen</dt><dd>${SYNC.last ? hms(SYNC.last) : '–'}</dd>
@@ -1530,11 +1706,11 @@ function connCard(){
   }
   const f = U.pair;
   return `<div class="card">
-    <h3>Mit dem Server koppeln</h3><p class="sub">Einmal pro Tablet. Danach bucht es fest für eine Kasse.</p>
+    <h3>Mit dem Server koppeln</h3><p class="sub">Einmal pro Gerät. Ein Tablet bucht danach fest für eine Kasse; der Büro-Laptop pflegt nur die Getränkekarte.</p>
     <label class="field"><span>Server-Adresse</span><input id="pairUrl" type="url" inputmode="url" value="${esc(f.url)}" placeholder="https://….supabase.co" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
     <label class="field"><span>Öffentlicher Schlüssel</span><input id="pairKey" type="text" value="${esc(f.key)}" placeholder="anon- bzw. publishable key" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
     <label class="field"><span>Kopplungscode</span><input id="pairCode" type="password" value="${esc(f.code)}" autocomplete="off"></label>
-    <label class="field"><span>Kasse</span><select id="pairKasse">${Object.entries(DEV).map(([id, d]) => `<option value="${id}" ${f.kasse === id ? 'selected' : ''}>${d.name}</option>`).join('')}</select></label>
+    <label class="field"><span>Kasse</span><select id="pairKasse">${[...Object.entries(DEV).map(([id, d]) => [id, d.name]), ['buero', 'Büro (nur Verwaltung, bucht nicht)']].map(([id, n]) => `<option value="${id}" ${f.kasse === id ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
     <label class="field"><span>Gerätename (optional)</span><input id="pairName" type="text" value="${esc(f.name)}" placeholder="z. B. iPad Kerle" maxlength="60" autocomplete="off"></label>
     <div class="actions"><button class="btn primary" data-a="pairAsk">Koppeln</button></div>
   </div>`;
@@ -1569,15 +1745,17 @@ function drawerCard(dk){
 
 /* ---------- Anmeldung ---------- */
 function lockHTML(){
-  const d = DEV[U.dev];
-  const names = staffNames();
+  const d = office() ? {name:kasseName('buero')} : DEV[U.dev];
+  const names = office() ? staffNames().filter(n => staffRole(n) === 'leitung') : staffNames();
   let inner;
   if(!U.pinUser && !names.length){
-    inner = `<h2>Noch kein Personal angelegt</h2>
+    inner = office() ? `<h2>Noch keine Leitung angelegt</h2>
+      <p class="hint" style="max-width:52ch">Die Getränkekarte pflegt nur die Rolle „Leitung“. Im Supabase SQL Editor: <code>select pinkus.staff_role('Name', 'leitung');</code> Danach hier abgleichen.</p>
+      <button class="btn primary" data-a="syncBtn">Jetzt abgleichen</button>` : `<h2>Noch kein Personal angelegt</h2>
       <p class="hint" style="max-width:52ch">Im Supabase SQL Editor eine Person anlegen, z. B. <code>select pinkus.staff_set('Alex', '482915');</code> Danach hier abgleichen.</p>
       <button class="btn primary" data-a="syncBtn">Jetzt abgleichen</button>`;
   } else if(!U.pinUser){
-    inner = `<h2>Wer kassiert?</h2><div class="users">${names.map(u => `<button class="user" data-a="pickUser" data-v="${esc(u)}"><span class="av">${esc(u[0])}</span>${esc(u)}</button>`).join('')}</div>`;
+    inner = `<h2>${office() ? 'Wer pflegt die Karte?' : 'Wer kassiert?'}</h2><div class="users">${names.map(u => `<button class="user" data-a="pickUser" data-v="${esc(u)}"><span class="av">${esc(u[0])}</span>${esc(u)}</button>`).join('')}</div>`;
   } else {
     const wait = pinWait(U.pinUser), n = Math.min(8, Math.max(4, U.pin.length));
     const msg = wait ? `Zu viele falsche Versuche. Bitte ${waitText(wait)} warten.` : U.pinMsg || '';
@@ -1610,12 +1788,12 @@ function modalHTML(){
   const m = U.modal;
   switch(m.type){
     case 'variant': {
-      const p = PM[m.pid];
+      const p = prod(m.pid);
       return sheet(`${p.name}: Sorte wählen`, `<div class="vgrid">${p.variants.map(v => `<button data-a="variant" data-v="${esc(v)}">${esc(v)}</button>`).join('')}</div>`, '', 'narrow');
     }
     case 'info': {
-      const p = PM[m.pid], col = `var(--c-${p.cat})`;
-      const cat = CATS.find(c => c.id === p.cat).name;
+      const p = prod(m.pid), col = `var(--c-${p.cat})`;
+      const cat = (CATS.find(c => c.id === p.cat) || {name:''}).name;
       return sheet('So wird’s gemacht', `<div class="info">
         <div class="info-glass">${glassSVG(p.glass, col)}</div>
         <div>
@@ -1720,6 +1898,8 @@ function modalHTML(){
     }
     case 'zbon':
       return sheet('Tagesabschluss (Z-Bon)', zPaper(), S.zClosed ? '' : `<button class="btn ghost" data-a="close">Abbrechen</button><button class="btn primary" data-a="zDo">Tagesabschluss buchen</button>`, 'narrow');
+    case 'product':
+      return productSheet();
     case 'peerWarn': {
       const m = U.modal;
       return sheet(`${m.what}: andere Kassen prüfen`, `<p style="margin:0 0 10px">Bevor abgeschlossen wird, sollten alle Tablets ihre Buchungen gesendet haben:</p>
@@ -1865,7 +2045,7 @@ async function doFinalize(pay, given){
     if(pay === 'bar' && !(given >= total)) return {abort:'given'};
     const data = {n:(S.counters[dev] || 1000) + 1, drawer:d.drawer, pay, kind:(pay === 'personal' || pay === 'kuenstler') ? 'special' : 'sale', lines, total};
     if(pay === 'bar'){ data.given = given; data.change = given - total; }
-    if(pause) data.order = {place, name:placeName, lines: lines.filter(l => l.pause).map(l => ({pid:l.pid, name:l.name, variant:l.variant, qty:l.qty, prep:prepOf(PM[l.pid], place, S.ev)}))};
+    if(pause) data.order = {place, name:placeName, lines: lines.filter(l => l.pause).map(l => ({pid:l.pid, name:l.name, variant:l.variant, qty:l.qty, prep:prepOf(prod(l.pid), place, S.ev)}))};
     return data;
   });
   if(out.reason === 'closed'){ U.modal = null; render(); toast('Diese Kasse ist bereits abgeschlossen.', 'warn'); return; }
@@ -1990,15 +2170,17 @@ document.addEventListener('pointercancel', endDrag);
 document.addEventListener('touchstart', () => {}, {passive:true});
 
 const A = {
-  nav(v, el){ U.view = v; if(el && el.dataset.tab) U.ptab = el.dataset.tab; U.modal = null; U.bonOpen = false; render(); },
+  nav(v, el){
+    if(v === 'verwaltung'){ if(!isLeitung()) return; loadPlog(); }
+    U.view = v; if(el && el.dataset.tab) U.ptab = el.dataset.tab; U.modal = null; U.bonOpen = false; render(); },
   bonToggle(){ if(U.bonOpen) closeBon(); else { U.bonOpen = true; render(); } },
   bonClose(){ closeBon(); },
-  device(){ if(live()){ toast(`Dieses Tablet ist fest als ${DEV[SY.kasse].name} gekoppelt.`); return; } U.modal = {type:'device'}; render(); },
+  device(){ if(live()){ toast(`Dieses Tablet ist fest als ${kasseName(SY.kasse)} gekoppelt.`); return; } U.modal = {type:'device'}; render(); },
   setDev(v){ if(live()) return; U.dev = v; U.cart = []; resetPause(); U.cat = 'fav'; U.pfilter = null; U.modal = null; try { localStorage.setItem(DEVKEY, v); } catch(e){} render(); },
   lock(){
     // Ohne Personal auf dem Server käme danach niemand mehr hinein
     if(live() && !STAFF.list.length){ toast('Erst Personal auf dem Server anlegen, sonst kommt nach dem Abmelden niemand mehr hinein.', 'warn'); return; }
-    U.user = null; U.pinUser = null; U.pin = ''; U.pinMsg = ''; render();
+    U.user = null; U.pinUser = null; U.pin = ''; U.pinMsg = ''; ADMIN = null; render();
   },
   pickUser(v){ U.pinUser = v || null; U.pin = ''; U.pinMsg = ''; render(); },
   async pinKey(v){
@@ -2018,7 +2200,11 @@ const A = {
     let ok = false, err = '';
     try { ok = await verifyPin(name, pin); } catch(e){ err = e.message; }
     U.pinBusy = false;
-    if(ok){ pinOk(name); U.user = name; U.pinUser = null; U.pin = ''; U.pinMsg = ''; U.view = 'kasse'; render(); return; }
+    if(ok){
+      pinOk(name); U.user = name; U.pinUser = null; U.pin = ''; U.pinMsg = '';
+      ADMIN = staffRole(name) === 'leitung' ? {name, pin} : null;
+      U.view = office() ? 'verwaltung' : 'kasse'; render(); return;
+    }
     if(!err) pinFailed(name);
     U.pin = ''; U.pinMsg = err || 'Die PIN stimmt nicht.';
     render();
@@ -2154,6 +2340,53 @@ const A = {
   },
   zbon(){ U.modal = {type:'zbon'}; render(); },
   logShow(){ U.modal = {type:'log'}; render(); },
+  pNew(){
+    if(!isLeitung()) return;
+    const p = {id:'', name:'', sub:'', price:null, vat:19, cat:'', sum:'', stations:['bar'], fav:[], steps:[], glass:'tumbler', active:true,
+      sort: P.reduce((m, x) => Math.max(m, x.sort), 0) + 10};
+    U.modal = {type:'product', isNew:true, f:productForm(p), err:[]}; render();
+  },
+  pEdit(v){ if(!isLeitung() || !PM[v]) return; U.modal = {type:'product', isNew:false, f:productForm(PM[v]), err:[]}; render(); },
+  pMore(v, el, e){ if(e) e.preventDefault(); U.modal.more = !U.modal.more; render(); },
+  async karteSync(){ try { await refreshProducts(true); toast('Karte neu geladen', 'ok'); } catch(e){ toast('Karte nicht geladen: ' + e.message, 'warn'); } loadPlog(); render(); },
+  async pSave(){
+    const m = U.modal;
+    if(!m || m.type !== 'product' || m.busy || !isLeitung()) return;
+    const f = m.f;
+    if(m.isNew) f.id = newProductId(f.name, P);
+    const old = m.isNew ? null : PM[f.id];
+    const p = formProduct(f, old);
+    const err = validateProduct(p, P);
+    if(parseEuro(f.price) == null){ const i = err.findIndex(x => x.startsWith('Preis')); if(i >= 0) err.splice(i, 1); err.unshift('Preis bitte als Betrag eingeben, z. B. 3,50'); }
+    m.err = [...new Set(err)];
+    if(m.err.length){ render(); return; }
+    if(old && !Object.keys(productDiff(old, p)).length){ U.modal = null; render(); return; }
+    const by = U.user, entry = {id:p.id, by, old, new:p, at:Date.now()};
+    if(!live()){
+      const list = P.filter(x => x.id !== p.id).concat([p]);
+      writeJSON(KARTEDEMO, {version:'demo-' + Date.now(), list, at:Date.now()});
+      writeJSON(PLOGDEMO, [entry, ...readJSON(PLOGDEMO, [])].slice(0, 100));
+      applyKarte(); U.plog = readJSON(PLOGDEMO, []);
+      U.modal = null; render(); toast(`${p.name} gespeichert`, 'ok'); return;
+    }
+    if(!ADMIN || ADMIN.name !== U.user){ m.err = ['Bitte einmal ab- und wieder anmelden, dann speichern.']; render(); return; }
+    // Erstes Speichern: die eingebaute Karte mit auf den Server, sonst fehlte sie den anderen Kassen
+    const send = KARTE.source === 'server' ? [p] : P.filter(x => x.id !== p.id).concat([p]);
+    m.busy = true; render();
+    try {
+      const res = await rpc(SY, 'pinkus_products_save', {p_token:SY.token, p_user:ADMIN.name, p_pin:ADMIN.pin, p_products:send.map(x => { const y = {...x}; delete y.unknown; return y; })});
+      writeJSON(KARTEKEY, {version:res.version, list:res.products, at:Date.now()});
+      applyKarte();
+      U.modal = null; render(); toast(`${p.name} gespeichert · gilt jetzt an allen Kassen`, 'ok');
+      loadPlog();
+    } catch(e){
+      m.busy = false;
+      m.err = [missingFn(e) ? 'Der Server kennt die Getränkeverwaltung noch nicht: bitte schema.sql im Supabase SQL Editor ausführen.'
+        : e.status ? e.message : 'Keine Verbindung zum Server. Bitte gleich noch einmal versuchen.'];
+      if(e.status && e.status !== 401) logErr('karte', e.message);
+      render();
+    }
+  },
   async zDo(v){
     if(v !== 'force' && live() && !pendingCount()){
       const peers = await peerProblems(Object.keys(DEV));
@@ -2191,8 +2424,8 @@ const A = {
     try {
       await pairDevice(U.pair);
       U.pair.code = ''; U.modal = null; U.cart = []; resetPause();
-      if(STAFF.list.length) toast(`Gekoppelt als ${DEV[SY.kasse].name} · ${STAFF.list.length} Personen`, 'ok');
-      else toast(`Gekoppelt als ${DEV[SY.kasse].name}. Auf dem Server ist noch kein Personal angelegt: vor dem Abmelden anlegen!`, 'warn');
+      if(STAFF.list.length) toast(`Gekoppelt als ${kasseName(SY.kasse)} · ${STAFF.list.length} Personen`, 'ok');
+      else toast(`Gekoppelt als ${kasseName(SY.kasse)}. Auf dem Server ist noch kein Personal angelegt: vor dem Abmelden anlegen!`, 'warn');
     } catch(err){
       U.modal = null;
       toast(err.name === 'AbortError' ? 'Server antwortet nicht.' : (err.message || 'Koppeln fehlgeschlagen'), 'warn');
@@ -2233,6 +2466,13 @@ document.addEventListener('click', e => {
 });
 const PAIRFIELD = {pairUrl:'url', pairKey:'key', pairCode:'code', pairKasse:'kasse', pairName:'name'};
 document.addEventListener('input', e => {
+  const pf = e.target.dataset && e.target.dataset.pf;
+  if(pf && U.modal && U.modal.type === 'product'){
+    U.modal.f[pf] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+    // Schnellwahl nur, wo es verkauft wird; Preis-Hinweis aktualisieren
+    if(e.target.type === 'checkbox' || pf === 'price' || e.target.tagName === 'SELECT') render();
+    return;
+  }
   if(e.target.id === 'placeName') U.placeName = e.target.value;
   if(PAIRFIELD[e.target.id]) U.pair[PAIRFIELD[e.target.id]] = e.target.value;
 });
@@ -2253,7 +2493,7 @@ document.addEventListener('keydown', e => {
   if(e.key === 'Tab' && U.modal){
     const sh = document.querySelector('#modal .sheet');
     if(!sh) return;
-    const f = Array.from(sh.querySelectorAll('button:not(:disabled),input,[tabindex]:not([tabindex="-1"])'));
+    const f = Array.from(sh.querySelectorAll('button:not(:disabled),input:not(:disabled),select,textarea,summary,[tabindex]:not([tabindex="-1"])'));
     if(!f.length) return;
     const first = f[0], last = f[f.length - 1];
     if(e.shiftKey && (document.activeElement === first || document.activeElement === sh)){ e.preventDefault(); last.focus(); }
