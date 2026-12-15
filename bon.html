@@ -40,6 +40,7 @@ button{font:inherit;font-size:15px;padding:10px 18px;border-radius:999px;border:
 <script src="js/core.js"></script>
 <script src="js/qr.js"></script>
 <script src="js/tse.js"></script>
+<script src="js/ec.js"></script>
 <script>
 (function(){
 'use strict';
@@ -88,6 +89,7 @@ async function show(o){
     <div class="r sum"><span>SUMME EUR</span><span>${NUM(o.t)}</span></div>
     ${o.p === 'bar' && !storno && o.g != null ? `<div class="r"><span>Bar gegeben</span><span>${NUM(o.g)}</span></div><div class="r"><span>Rückgeld</span><span>${NUM(o.c)}</span></div>`
       : `<div class="r"><span>Zahlart</span><span>${esc(PAY[o.p] || o.p)}</span></div>`}
+    ${o.ec && window.PinkusEC ? window.PinkusEC.cardLines(o.ec).map(l => `<div class="f">${esc(l)}</div>`).join('') : ''}
     ${o.k === 'special' ? '<div>Warenwert, kein Umsatz</div>' : ''}
     <hr>
     <div class="vt"><span>MwSt</span><span>Netto</span><span>Steuer</span><span>Brutto</span>${vat}</div>

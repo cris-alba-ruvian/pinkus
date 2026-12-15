@@ -149,6 +149,19 @@ Protokoll „Letzte Änderungen“. Die Kassen holen die Daten mit der Getränke
 Z-Bon und E-Bon; der DSFinV-K-Export nimmt sie ebenfalls. Solange Name und Anschrift fehlen, zeigt die
 Verwaltung einen Hinweis.
 
+## EC-Gerät
+
+**Live** gibt die Kasse den Betrag vor, ihr tippt ihn am Gerät ein und bestätigt die Zahlung. Eine direkte Verbindung
+gibt es noch nicht, dafür muss das Modell des Geräts feststehen.
+
+**In der Demo** ist ein simuliertes Gerät verbunden (Tab **Abend → EC-Gerät**, dort auch abschaltbar). Es fließt kein
+echtes Geld, deshalb gibt es die Simulation auf gekoppelten Tablets nicht. Zum Vorführen lassen sich Ablehnung, Abbruch
+und ein WLAN-Ausfall beim Zahlen auslösen. Gebucht wird erst, wenn das Gerät „bezahlt“ meldet. Bleibt das Ergebnis
+unklar, fragt die Kasse beim Gerät nach, statt noch einmal zu kassieren, auch nach einem Neustart. Ein Storno bucht
+zuerst auf die Karte zurück. „Am Gerät seit Kassenschnitt“ und „Davon in der Kasse gebucht“ müssen übereinstimmen.
+
+Ein echtes Gerät wird in `js/ec.js` angeschlossen; welche Funktionen es braucht, steht dort am Anfang.
+
 ## Gäste-Bestellung
 
 Gäste scannen einen QR-Code, wählen am Handy Getränke für die Pause und bezahlen an der Theke. Eine Gastbestellung

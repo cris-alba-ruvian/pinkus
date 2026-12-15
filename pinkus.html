@@ -501,6 +501,15 @@ small,.t-sub,.eyebrow,.tag,.pill,.badge,.fine,.legend{letter-spacing:.01em}
 .keypad button:active{background:var(--raise2)}
 .ec{text-align:center;padding:6px 0}
 .ec b{display:block;font-size:56px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums;margin:8px 0 16px}
+.ecstate{display:inline-flex;align-items:center;gap:10px;margin:0;font-weight:600}
+.ecstate i{width:12px;height:12px;border-radius:50%;background:var(--accent);animation:ecpulse 1.4s ease-in-out infinite}
+.ecstate.busy i{background:var(--pay-bar);animation-duration:.6s}
+@keyframes ecpulse{50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){.ecstate i{animation:none}}
+.ecsim{margin-top:20px;padding:14px;border-radius:14px;border:1.5px dashed var(--line)}
+.ecsim p{margin:0 0 10px;color:var(--muted);font-size:14px}
+.ecsim p b{display:block;color:var(--fg)}
+.ecsim button:disabled{opacity:.4}
 .ec-steps{display:flex;justify-content:center;gap:8px;flex-wrap:wrap;color:var(--muted);font-size:14px}
 .ec-steps span{padding:6px 12px;border-radius:14px;background:var(--raise)}
 
@@ -708,6 +717,7 @@ button.gstrip{width:calc(100% - 20px)}
 <script src="js/report.js"></script>
 <script src="js/export.js"></script>
 <script src="js/guest.js"></script>
+<script src="js/ec.js"></script>
 <script>
 (function(){
 "use strict";
@@ -1262,6 +1272,89 @@ function ebonLink(r){
   return location.origin + location.pathname.replace(/[^/]*$/, '') + 'bon.html#' + C.ebonEncode(r, {place: o ? placeLabel(o.place) : null, business: BIZ});
 }
 
+/* ================= EC-Gerät ================= */
+/* Ablauf: 1) Vorgang mit fester id speichern, 2) Gerät starten, 3) bei „ok“ Kartendaten dazu speichern, 4) Beleg buchen,
+   5) Vorgang löschen. Fällt dazwischen etwas aus (Neustart, Verbindung, Platz vergeben), liegt der Vorgang noch da:
+   nach der Anmeldung wird das Gerät gefragt, was passiert ist. So geht keine Zahlung verloren und keine läuft doppelt.
+   Das simulierte Gerät gibt es NUR in der Demo: im Live-Betrieb würde es „bezahlt“ melden, ohne dass Geld fließt. */
+const ECX = window.PinkusEC, ECMODE = 'pinkus-ec-modus', ecTerms = {};
+const ecOn = () => !live() && readJSON(ECMODE, 'sim') !== 'manuell';
+function ecTerm(dev){
+  const k = 'pinkus-ec-geraet-' + dev;
+  return ecTerms[dev] || (ecTerms[dev] = ECX.createSim({get: () => readJSON(k, null), set: o => writeJSON(k, o)}, {tid:'SIM-' + C.DEVCODE[dev]}));
+}
+const ecKey = () => 'pinkus-ec-offen-' + U.dev;
+const ecPending = () => live() ? null : readJSON(ecKey(), null);
+function ecSave(p){ writeJSON(ecKey(), p); const x = ecPending(); return p ? !!(x && x.id === p.id) : !x; }
+// Während einer Kartenzahlung darf das Fenster nicht nebenbei zugehen
+const ecLocked = () => !!U.modal && (['ec', 'ecUnclear', 'ecPaid'].includes(U.modal.type) || !!(ecPending() || {}).card);
+// Die Klick-Sperre wartet auf jede Aktion. Eine Kartenzahlung dauert aber, und währenddessen muss man abbrechen können:
+// deshalb läuft sie losgelöst, mit eigener Sperre gegen Doppelstart.
+let ecStarting = false;
+function ecGo(fn){ if(ecStarting) return; ecStarting = true; fn().catch(e => { logErr('ec', e.message, e.stack); console.error(e); }); }
+async function ecPay(){
+  try { await refresh(); } catch(e){}
+  ecStarting = false;
+  if(S.zClosed || S.drawers[DEV[U.dev].drawer].closed){ U.modal = null; render(); toast('Diese Kasse ist bereits abgeschlossen.', 'warn'); return; }
+  if(hasPauseItems() && !isMulti(U.place) && placeTaken(U.place)){ toast(`${U.place} ist schon vergeben.`, 'warn'); U.place = null; U.modal = {type:'place'}; render(); return; }
+  // Preise festhalten: gebucht wird genau, was die Karte bezahlt hat
+  const cart = U.cart.map(c => { const p = PM[c.pid]; return {...c, fix:{name:lineName(p, c.variant), price:p.price, vat:p.vat}}; });
+  return ecRun({id:uid(), kind:'zahlung', amount:cartTotal(), cart, place:U.place, placeName:U.placeName, guest:U.guest, at:Date.now()});
+}
+async function ecRun(p){
+  const before = ecPending();
+  if(before && !(p.back && p.back.id === before.id)) return ecResume();
+  if(!ecSave(p)){ ecSave(null); U.modal = null; render(); toast('Speicher voll: Kartenzahlung bitte von Hand am Gerät eingeben.', 'warn'); return; }
+  U.modal = {type:'ec', phase:'warten'}; render();
+  let res;
+  try { res = await ecTerm(U.dev).start({id:p.id, amount:p.amount, kind:p.kind}, phase => { if(U.modal && U.modal.type === 'ec'){ U.modal.phase = phase; render(); } }); }
+  catch(err){
+    if(err.unclear){ U.modal = {type:'ecUnclear'}; render(); return; }
+    ecSave(p.back || null); U.modal = p.back ? {type:'ecPaid'} : null; render(); toast(`EC-Gerät: ${err.message}`, 'warn'); return;
+  }
+  return ecResult(p, res);
+}
+async function ecResult(p, res){
+  if(!res || res.status !== 'ok'){
+    ecSave(p.back || null);
+    U.modal = p.back ? {type:'ecPaid'} : {type:'ecFail', status:res ? res.status : 'abgebrochen', kind:p.kind, nr:p.nr};
+    render();
+    if(p.back) toast('Gutschrift nicht erfolgt, die Zahlung steht noch.', 'warn');
+    return;
+  }
+  if(p.back){ ecSave(null); U.modal = null; render(); toast(`${EUR(p.amount)} auf die Karte zurückgebucht, nichts verkauft`, 'ok'); return; }
+  p = {...p, card:{...res.card, id:res.id}};
+  ecSave(p);
+  return ecBook(p);
+}
+function ecBook(p){
+  if(S.receipts.some(r => r.ec && r.ec.id === p.id)){ ecSave(null); U.modal = null; render(); return; } // schon gebucht
+  return p.kind === 'gutschrift' ? bookStorno(p.nr, p.card) : finalize('karte', null, p);
+}
+// Gerät fragen, was aus der Zahlung wurde. Was dort noch läuft, wird abgebrochen.
+async function ecAsk(p){
+  const t = ecTerm(U.dev);
+  let res = await t.query(p.id);
+  if(res && res.status === 'laeuft'){ t.cancel(p.id); res = await t.query(p.id); }
+  return res;
+}
+// Nach der Anmeldung: ist noch ein Vorgang offen?
+async function ecResume(){
+  let p = ecPending();
+  if(!p) return;
+  if(S.receipts.some(r => r.ec && r.ec.id === p.id)){ ecSave(null); return; }
+  const res = p.card ? null : await ecAsk(p);
+  const sale = p.back || (p.kind === 'zahlung' ? p : null);
+  if(sale){
+    U.cart = sale.cart.filter(c => PM[c.pid]).map(({fix, ...c}) => c); U.place = sale.place; U.placeName = sale.placeName || ''; U.guest = sale.guest || null;
+    U.pauseOn = hasPauseItems(); U.mode = U.pauseOn ? 'pause' : 'now'; U.view = 'kasse';
+  }
+  if(p.card){ U.modal = {type:'ecPaid'}; render(); return; }
+  if(p.back) return ecResult(p, res);
+  if(res && res.status === 'ok'){ ecSave({...p, card:{...res.card, id:res.id}}); U.modal = {type:'ecPaid'}; render(); return; }
+  ecSave(null); render(); toast('Die letzte Kartenzahlung wurde nicht abgeschlossen. Es wurde nichts belastet.', 'warn');
+}
+
 /* ================= Zustand ================= */
 const DEVKEY = 'foyerkasse-geraet';
 
@@ -1809,6 +1902,10 @@ function abendHTML(){
       <div class="cards3">${connCard()}</div>
     </div>
     <div>
+      <div class="sec-title"><h2>EC-Gerät</h2><p>${live() ? '' : 'Nur zum Vorführen: es fließt kein echtes Geld.'}</p></div>
+      <div class="cards3"><div class="card">${ecCard()}</div></div>
+    </div>
+    <div>
       <div class="sec-title"><h2>TSE</h2><p>Signiert jeden Beleg. Zurzeit eine Simulation zum Entwickeln und Vorführen, keine zertifizierte TSE.</p></div>
       <div class="card">${tseCard()}</div>
     </div>
@@ -1821,6 +1918,13 @@ function abendHTML(){
   </section>`;
 }
 
+function ecCard(){
+  if(live()) return '<b>Betrag von Hand eingeben</b><p class="muted" style="margin:4px 0 0">Die Kasse zeigt den Betrag, ihr tippt ihn am Gerät ein und bestätigt die Zahlung. Für die direkte Verbindung brauchen wir das Modell eures Geräts.</p>';
+  const i = ecTerm(U.dev).info(), mine = sum(S.receipts.filter(r => r.ec && r.ec.tid === i.tid && r.ec.cut === i.cut), r => r.total);
+  return `<div class="setrow"><span><label id="lblEc">Simuliertes EC-Gerät</label><small>${ecOn() ? 'Bekommt den Betrag direkt aus der Kasse' : 'Aus: Betrag von Hand eingeben und bestätigen'}</small></span><button class="switch ${ecOn() ? 'on' : ''}" role="switch" aria-checked="${ecOn()}" aria-labelledby="lblEc" data-a="ecModeToggle"></button></div>
+    ${ecOn() ? `<dl class="kv"><dt>Terminal</dt><dd>${esc(i.tid)}</dd><dt>Am Gerät seit Kassenschnitt</dt><dd>${i.count} · ${EUR(i.sum)}</dd><dt>Davon in der Kasse gebucht</dt><dd class="${mine === i.sum ? '' : 'diff-bad'}">${EUR(mine)}</dd></dl>
+    <div class="actions"><button class="btn sm ghost" data-a="ecCut">Kassenschnitt</button></div>` : ''}`;
+}
 function tseCard(){
   const i = TSEINFO || {};
   const n = S.receipts.filter(r => r.tse && !r.tse.failed).length;
@@ -2237,7 +2341,7 @@ function keypad(action, pin){
 /* ---------- Modals ---------- */
 function sheet(title, body, foot, size){
   return `<div class="overlay"><div class="scrim" data-a="close"></div><div class="sheet ${size || ''}" role="dialog" aria-modal="true" aria-label="${esc(title)}" tabindex="-1">
-    <header class="sh-head"><span class="grab" aria-hidden="true"></span><h2>${title}</h2><button class="x" data-a="close" aria-label="Schließen">×</button></header>
+    <header class="sh-head"><span class="grab" aria-hidden="true"></span><h2>${title}</h2>${ecLocked() && U.modal.type !== 'place' ? '' : '<button class="x" data-a="close" aria-label="Schließen">×</button>'}</header>
     <div class="sh-body" data-keep="sheet-${U.modal.type}">${body}</div>${foot ? `<footer class="sh-foot">${foot}</footer>` : ''}</div></div>`;
 }
 function modalHTML(){
@@ -2293,10 +2397,34 @@ function modalHTML(){
         <div><p class="eyebrow" style="margin-bottom:8px">Anderer Betrag</p>${keypad('barKey')}</div>
       </div>`, `<button class="btn ghost" data-a="close">Abbrechen</button><button class="btn ok" data-a="barDone" ${enough ? '' : 'disabled'}>Bezahlt · Beleg drucken</button>`, 'wide');
     }
+    case 'ec': {
+      const p = ecPending(); if(!p){ U.modal = null; return ''; }
+      const back = p.kind === 'gutschrift', wait = m.phase === 'warten';
+      return sheet(back ? 'Gutschrift auf Karte' : 'Kartenzahlung', `<div class="ec"><p class="eyebrow">${back ? 'Geht zurück an den Gast' : 'Betrag steht am EC-Gerät'}</p><b>${EUR(p.amount)}</b>
+        <p class="ecstate ${wait ? '' : 'busy'}" role="status"><i aria-hidden="true"></i>${wait ? 'Gast hält die Karte vor …' : 'Karte wird geprüft …'}</p></div>
+        <div class="ecsim"><p><b>Simuliertes Gerät</b> Was macht der Gast?</p>
+          <div class="vgrid">${[['ok', 'Karte vorhalten'], ['abgelehnt', 'Karte wird abgelehnt'], ['abgebrochen', 'Am Gerät abbrechen'], ['verbindung', 'WLAN fällt beim Zahlen aus']].map(([k, l]) => `<button data-a="ecAct" data-v="${k}" ${wait ? '' : 'disabled'}>${l}</button>`).join('')}</div></div>`,
+        `<button class="btn ghost" data-a="ecCancel" ${wait ? '' : 'disabled'}>Zahlung abbrechen</button>`, 'narrow');
+    }
+    case 'ecFail':
+      return sheet(ECX.TEXT[m.status] || 'Nicht bezahlt', `<p style="margin:0">${m.kind === 'gutschrift' ? 'Es wurde nichts zurückgebucht und kein Storno gebucht.' : 'Es wurde nichts belastet. Der Bon ist unverändert.'}</p>`,
+        m.kind === 'gutschrift' ? `<button class="btn ghost" data-a="openReceipt" data-v="${m.nr}">Zurück zum Beleg</button><button class="btn primary" data-a="stornoDo" data-v="${m.nr}">Noch einmal</button>`
+          : '<button class="btn ghost" data-a="close">Zurück zum Bon</button><button class="btn" data-a="pay" data-v="bar">Bar bezahlen</button><button class="btn primary" data-a="pay" data-v="karte">Noch einmal</button>', 'narrow');
+    case 'ecUnclear':
+      return sheet('Ergebnis unklar', '<p style="margin:0"><b>Nicht noch einmal kassieren.</b> Die Verbindung zum EC-Gerät ist beim Zahlen abgebrochen. Das Gerät weiß, ob bezahlt wurde.</p>', '<button class="btn primary" data-a="ecAskDo">Am Gerät nachfragen</button>', 'narrow');
+    case 'ecPaid': {
+      const p = ecPending(); if(!p || !p.card){ U.modal = null; return ''; }
+      const back = p.kind === 'gutschrift';
+      const why = m.why === 'taken' ? `${esc(p.place)} wurde gerade an einer anderen Kasse vergeben. Bitte einen anderen Platz wählen.` : m.why === 'closed' ? 'Diese Kasse ist inzwischen abgeschlossen.'
+        : m.why ? 'Das Buchen hat nicht geklappt.' : 'Der Beleg dazu fehlt noch.';
+      return sheet(back ? 'Gutschrift erfolgt, Storno fehlt' : 'Bezahlt, Beleg fehlt', `<div class="ec"><p class="eyebrow">${back ? 'Auf die Karte zurückgebucht' : 'Mit Karte bezahlt'}</p><b>${EUR(p.amount)}</b></div><p style="margin:0">${why}</p>`,
+        back ? '<button class="btn ghost" data-a="ecDrop">Von Hand klären</button><button class="btn primary" data-a="ecBookDo">Storno buchen</button>'
+          : `<button class="btn ghost" data-a="ecRefund">Geld zurück auf die Karte</button>${m.why === 'taken' ? '<button class="btn primary" data-a="placeOpen">Platz wählen</button>' : '<button class="btn primary" data-a="ecBookDo">Beleg buchen</button>'}`, 'narrow');
+    }
     case 'karte':
       return sheet('Kartenzahlung', `<div class="ec"><p class="eyebrow">Betrag am EC-Gerät eingeben</p><b>${EUR(cartTotal())}</b>
         <div class="ec-steps"><span>1 · Betrag eintippen</span><span>2 · Gast zahlt</span><span>3 · Hier bestätigen</span></div>
-        <p class="fine">Später kann das EC-Gerät den Betrag direkt aus der Kasse bekommen. Dann entfällt Schritt 1.</p></div>`,
+        <p class="fine">Sobald ein EC-Gerät verbunden ist, bekommt es den Betrag direkt aus der Kasse. Dann entfallen Schritt 1 und 3.</p></div>`,
         `<button class="btn ghost" data-a="close">Zahlung abgebrochen</button><button class="btn ok" data-a="karteDone">Zahlung erfolgreich</button>`, 'narrow');
     case 'special':
       return sheet('Personal / Künstler buchen', `<p class="muted" style="margin:0 0 14px">Wird mit Warenwert erfasst (${EUR(cartTotal())}), zählt nicht zum Umsatz und steht getrennt im Abschluss.</p>
@@ -2355,7 +2483,7 @@ function modalHTML(){
       const r = S.receipts.find(x => x.nr === m.nr);
       const o = r.orderId && S.orders.find(x => x.id === r.orderId);
       return sheet(`Beleg ${r.nr} stornieren?`, `<p style="margin:0 0 10px">Es wird ein Gegenbeleg über <b>${EUR(-r.total)}</b> erstellt. Der ursprüngliche Beleg bleibt erhalten, gelöscht wird nichts.</p>
-        ${r.pay === 'bar' ? `<p class="note">Gib dem Gast ${EUR(r.total)} bar zurück.</p>` : r.pay === 'karte' ? '<p class="note">Die Kartenzahlung am EC-Gerät separat zurückbuchen.</p>' : ''}
+        ${r.pay === 'bar' ? `<p class="note">Gib dem Gast ${EUR(r.total)} bar zurück.</p>` : r.pay === 'karte' ? `<p class="note">${ecOn() && r.ec ? 'Der Betrag geht über das EC-Gerät zurück. Der Gast hält dafür die Karte noch einmal vor. Erst danach wird storniert.' : 'Die Kartenzahlung am EC-Gerät separat zurückbuchen.'}</p>` : ''}
         ${o ? `<p class="muted">Die Pausenbestellung ${placeLabel(o.place)} wird entfernt und der Platz wieder frei.</p>` : ''}`,
         `<button class="btn ghost" data-a="openReceipt" data-v="${r.nr}">Zurück</button><button class="btn danger" data-a="stornoDo" data-v="${r.nr}">Storno buchen</button>`, 'narrow');
     }
@@ -2432,6 +2560,7 @@ function receiptPaper(r){
     <hr>
     <div class="r sum"><span>SUMME EUR</span><span>${NUM(r.total)}</span></div>
     ${r.pay === 'bar' && r.kind !== 'storno' ? `<div class="r"><span>Bar gegeben</span><span>${NUM(r.given)}</span></div><div class="r"><span>Rückgeld</span><span>${NUM(r.change)}</span></div>` : `<div class="r"><span>Zahlart</span><span>${PAYNAME[r.pay]}</span></div>`}
+    ${ECX.cardLines(r.ec).map(l => `<div class="f">${esc(l)}</div>`).join('')}
     ${r.kind === 'special' ? '<div>Warenwert, kein Umsatz</div>' : ''}
     <hr>
     <div class="vt"><span>MwSt</span><span>Netto</span><span>Steuer</span><span>Brutto</span>
@@ -2518,28 +2647,35 @@ function addCart(pid, variant, when, qty){
 const hasPauseItems = () => U.cart.some(c => c.when === 'pause');
 // Kassieren läuft nie zweimal parallel, egal wie oft getippt wird
 let paying = false;
-async function finalize(pay, given){
-  if(paying || !U.cart.length) return;
+async function finalize(pay, given, ec){
+  if(paying || (!ec && !U.cart.length)) return;
   paying = true;
-  try { await doFinalize(pay, given); } finally { paying = false; }
+  try { await doFinalize(pay, given, ec); } finally { paying = false; }
 }
-async function doFinalize(pay, given){
+// ec: bezahlter Vorgang vom EC-Gerät. Dann gelten dessen Positionen und Preise, und der Vorgang bleibt bis zur Buchung liegen.
+async function doFinalize(pay, given, ec){
   const d = DEV[U.dev], dev = U.dev;
-  const pause = hasPauseItems();
-  const cart = U.cart.map(c => ({...c})), place = U.place, placeName = U.placeName.trim(), guest = U.guest;
+  const cart = (ec ? ec.cart : U.cart).map(c => ({...c})), place = ec ? ec.place : U.place;
+  const pause = cart.some(c => c.when === 'pause');
+  const placeName = U.placeName.trim(), guest = U.guest;
   // Prüfen und Buchen in derselben Sperre: Platzvergabe und Belegnummer kommen aus dem frischen Stand
   const out = await emit('sale', S => {
+    if(ec && S.receipts.some(r => r.ec && r.ec.id === ec.id)) return {abort:'doppelt'};
     if(S.zClosed || S.drawers[d.drawer].closed) return {abort:'closed'};
     if(pause && !place) return {abort:'place'};
     if(pause && !isMulti(place) && placeTaken(place)) return {abort:'taken'};
-    const lines = cart.map(c => { const p = PM[c.pid]; const l = {pid:c.pid, name:lineName(p, c.variant), variant:c.variant, qty:c.qty, price:p.price, vat:p.vat}; if(c.when === 'pause') l.pause = true; return l; });
+    const lines = cart.map(c => { const p = PM[c.pid], x = c.fix || {name:lineName(p, c.variant), price:p.price, vat:p.vat}; const l = {pid:c.pid, name:x.name, variant:c.variant, qty:c.qty, price:x.price, vat:x.vat}; if(c.when === 'pause') l.pause = true; return l; });
     const total = sum(lines, l => l.qty * l.price);
     if(pay === 'bar' && !(given >= total)) return {abort:'given'};
     const data = {n:(S.counters[dev] || 1000) + 1, drawer:d.drawer, pay, kind:(pay === 'personal' || pay === 'kuenstler') ? 'special' : 'sale', lines, total};
+    if(ec) data.ec = ec.card;
     if(pay === 'bar'){ data.given = given; data.change = given - total; }
     if(pause) data.order = {place, name:placeName, lines: lines.filter(l => l.pause).map(l => ({pid:l.pid, name:l.name, variant:l.variant, qty:l.qty, prep:prepOf(prod(l.pid), place, S.ev)}))};
     return data;
   });
+  if(ec && !out.ok && out.reason !== 'doppelt'){ U.modal = {type:'ecPaid', why:out.reason || 'fehler'}; render(); return; } // Geld ist da: nicht verlieren
+  if(ec) ecSave(null);
+  if(out.reason === 'doppelt'){ U.cart = []; U.guest = null; resetPause(); U.modal = null; render(); return; }
   if(out.reason === 'closed'){ U.modal = null; render(); toast('Diese Kasse ist bereits abgeschlossen.', 'warn'); return; }
   if(out.reason === 'place'){ U.modal = {type:'place'}; render(); return; }
   if(out.reason === 'taken'){
@@ -2559,6 +2695,19 @@ async function doFinalize(pay, given){
   if(pause) msg += ` · Pause ${placeLabel(place)} gebucht`;
   render();
   toast(msg, signed === false ? 'warn' : 'ok');
+}
+// card: Kartendaten einer schon erfolgten Gutschrift
+async function bookStorno(v, card){
+  // Storno ist ein Gegenbeleg, nie eine Löschung. Doppelt tippen erzeugt keinen zweiten Storno.
+  const out = await emit('storno', S => {
+    const r = S.receipts.find(x => x.nr === v);
+    if(!r || r.stornoBy || r.kind === 'storno' || S.zClosed || S.drawers[r.drawer].closed) return {abort:'nicht möglich'};
+    return {n:(S.counters[U.dev] || 1000) + 1, of:r.nr, drawer:r.drawer, pay:r.pay, lines:r.lines.map(l => ({...l, qty:-l.qty})), total:-r.total, ...(card ? {ec:card} : {})};
+  });
+  if(card && !out.ok){ U.modal = {type:'ecPaid', why:'fehler'}; render(); return; }
+  if(card) ecSave(null);
+  if(out.ok){ await signReceipt(out.e); const nr = receiptId(out.e.dev, out.e.data.n); U.modal = {type:'receipt', nr}; render(); toast(`Storno-Beleg ${nr} gebucht`, 'ok'); }
+  else { if(!out.err) U.modal = {type:'receipt', nr:v}; render(); }
 }
 // Buchen + neu zeichnen
 async function act(type, build){ const r = await emit(type, build); render(); return r; }
@@ -2652,7 +2801,7 @@ function endDrag(e){
   if(recent.length > 1){ const a = recent[0], b = recent[recent.length - 1]; v = (b.y - a.y) / Math.max(1, b.t - a.t) * 1000; }
   const dim = y2 => { if(scrim) scrim.style.opacity = Math.max(0, 1 - Math.max(0, y2) / H); };
   // Ziel aus dem projizierten Endpunkt wählen, nicht aus dem Loslass-Punkt
-  if(y > 8 && y + project(v) > H * .45 && e.type !== 'pointercancel'){
+  if(y > 8 && !(isSheet && ecLocked()) && y + project(v) > H * .45 && e.type !== 'pointercancel'){
     if(!isSheet){ closeBon(v); return; }
     springTo(el, H, {velocity:v, response:.3, damping:1, onUpdate:dim, onDone: () => { skipExit = true; U.modal = null; render(); }});
   } else {
@@ -2674,7 +2823,7 @@ const A = {
   bonToggle(){ if(U.bonOpen) closeBon(); else { U.bonOpen = true; render(); } },
   bonClose(){ closeBon(); },
   device(){ if(live()){ toast(`Dieses Tablet ist fest als ${kasseName(SY.kasse)} gekoppelt.`); return; } U.modal = {type:'device'}; render(); },
-  setDev(v){ if(live()) return; releaseGuest(); GUEST.seen = null; U.dev = v; U.cart = []; resetPause(); U.cat = 'fav'; U.pfilter = null; U.modal = null; try { localStorage.setItem(DEVKEY, v); } catch(e){} refreshGuests(); render(); },
+  setDev(v){ if(live()) return; releaseGuest(); GUEST.seen = null; U.dev = v; U.cart = []; resetPause(); U.cat = 'fav'; U.pfilter = null; U.modal = null; try { localStorage.setItem(DEVKEY, v); } catch(e){} refreshGuests(); render(); return ecResume(); },
   lock(){
     // Ohne Personal auf dem Server käme danach niemand mehr hinein
     if(live() && !STAFF.list.length){ toast('Erst Personal auf dem Server anlegen, sonst kommt nach dem Abmelden niemand mehr hinein.', 'warn'); return; }
@@ -2701,7 +2850,7 @@ const A = {
     if(ok){
       pinOk(name); U.user = name; U.pinUser = null; U.pin = ''; U.pinMsg = '';
       ADMIN = staffRole(name) === 'leitung' ? {name, pin} : null;
-      U.view = office() ? 'verwaltung' : 'kasse'; render(); return;
+      U.view = office() ? 'verwaltung' : 'kasse'; render(); return ecResume();
     }
     if(!err) pinFailed(name);
     U.pin = ''; U.pinMsg = err || 'Die PIN stimmt nicht.';
@@ -2754,11 +2903,15 @@ const A = {
   },
   toastUndo(){ const f = toastUndo; clearTimeout(toastTimer); document.getElementById('toast').innerHTML = ''; toastUndo = null; if(f){ f(); render(); } },
   placeOpen(){ U.modal = {type:'place'}; render(); },
-  async pickPlace(v){ try { await refresh(); } catch(e){} if(!isMulti(v) && placeTaken(v)){ render(); toast(`${v} ist schon vergeben.`, 'warn'); return; } U.place = v; U.pauseOn = true; U.mode = 'pause'; U.modal = null; render(); },
+  async pickPlace(v){ try { await refresh(); } catch(e){} if(!isMulti(v) && placeTaken(v)){ render(); toast(`${v} ist schon vergeben.`, 'warn'); return; } U.place = v; U.pauseOn = true; U.mode = 'pause';
+    const ep = ecPending();
+    if(ep && ep.card && ep.kind === 'zahlung'){ ecSave({...ep, place:v, placeName:U.placeName}); return ecBook({...ep, place:v, placeName:U.placeName}); } // schon bezahlt: gleich buchen
+    U.modal = null; render(); },
   newAt(v){ U.pauseOn = true; U.mode = 'pause'; U.place = v; U.view = 'kasse'; render(); toast(`Neue Pausenbestellung für ${placeLabel(v)}`); },
   pay(v){
     if(!U.cart.length) return;
     if(hasPauseItems() && !U.place){ U.modal = {type:'place'}; render(); return; }
+    if(v === 'karte' && ecOn()){ ecGo(ecPay); return; }
     U.modal = v === 'bar' ? {type:'bar', given:0, typed:''} : {type:'karte'}; render();
   },
   barQuick(v){ U.modal.given = +v; U.modal.typed = ''; render(); },
@@ -2769,6 +2922,14 @@ const A = {
   },
   barDone(){ const m = U.modal; if(m.given >= cartTotal()) return finalize('bar', m.given); },
   karteDone(){ return finalize('karte'); },
+  ecAct(v){ ecTerm(U.dev).act(v); },
+  ecCancel(){ const p = ecPending(); if(p && !ecTerm(U.dev).cancel(p.id)) toast('Die Karte wird gerade geprüft, Abbrechen geht nicht mehr.', 'warn'); },
+  async ecAskDo(){ const p = ecPending(); if(p) return ecResult(p, await ecAsk(p)); U.modal = null; render(); },
+  ecBookDo(){ const p = ecPending(); if(p && p.card) return ecBook(p); U.modal = null; render(); },
+  ecRefund(){ const p = ecPending(); if(p && p.card) ecRun({id:uid(), kind:'gutschrift', amount:p.amount, back:p, at:Date.now()}).catch(console.error); },
+  ecDrop(){ const p = ecPending(); if(p) logErr('ec', `Gutschrift ${EUR(p.amount)} ohne Storno zu ${p.nr}, Terminal-Beleg ${p.card && p.card.beleg}`); ecSave(null); U.modal = null; render(); toast('Bitte notieren: Gutschrift ohne Storno-Beleg. Im Fehlerprotokoll vermerkt.', 'warn'); },
+  ecModeToggle(){ if(live()) return; writeJSON(ECMODE, ecOn() ? 'manuell' : 'sim'); render(); },
+  async ecCut(){ const r = await ecTerm(U.dev).cut(); render(); toast(`Kassenschnitt ${r.cut}: ${r.count} Vorgänge, ${EUR(r.sum)}`, 'ok'); },
   special(){ if(U.cart.length){ U.modal = {type:'special'}; render(); } },
   specialDo(v){ return finalize(v); },
   ptab(v){ U.ptab = v; render(); },
@@ -2792,15 +2953,11 @@ const A = {
   bfilter(v){ U.bfilter = v; render(); },
   openReceipt(v){ U.modal = {type:'receipt', nr:v}; render(); },
   stornoAsk(v){ U.modal = {type:'stornoAsk', nr:v}; render(); },
+  // Mit EC-Gerät bezahlt: erst das Geld zurück auf die Karte, dann der Storno-Beleg
   async stornoDo(v){
-    // Storno ist ein Gegenbeleg, nie eine Löschung. Doppelt tippen erzeugt keinen zweiten Storno.
-    const out = await emit('storno', S => {
-      const r = S.receipts.find(x => x.nr === v);
-      if(!r || r.stornoBy || r.kind === 'storno' || S.zClosed || S.drawers[r.drawer].closed) return {abort:'nicht möglich'};
-      return {n:(S.counters[U.dev] || 1000) + 1, of:r.nr, drawer:r.drawer, pay:r.pay, lines:r.lines.map(l => ({...l, qty:-l.qty})), total:-r.total};
-    });
-    if(out.ok){ await signReceipt(out.e); const nr = receiptId(out.e.dev, out.e.data.n); U.modal = {type:'receipt', nr}; render(); toast(`Storno-Beleg ${nr} gebucht`, 'ok'); }
-    else { if(!out.err) U.modal = {type:'receipt', nr:v}; render(); }
+    const r = S.receipts.find(x => x.nr === v);
+    if(r && r.ec && ecOn() && !r.stornoBy && r.kind !== 'storno' && !S.zClosed && !S.drawers[r.drawer].closed){ ecRun({id:uid(), kind:'gutschrift', amount:r.total, nr:v, at:Date.now()}).catch(console.error); return; }
+    return bookStorno(v);
   },
   toastMsg(v){ toast(v, 'ok'); },
   font(v){ applyFont(v); render(); },
@@ -3009,6 +3166,7 @@ const A = {
   async dayOpenDo(){
     const out = await emit('dayOpen', S => S.zClosed ? {} : {abort:'offen'});
     releaseGuest(); U.modal = null; U.cart = []; resetPause(); render();
+    if(out.ok && !live()) Object.keys(DEV).forEach(k => ecTerm(k).cut()); // neuer Abend, neuer Kassenschnitt
     if(out.ok) toast('Neuer Abend begonnen', 'ok');
   },
   syncBtn(){ U.modal = null; render(); return syncNow(); },
@@ -3046,11 +3204,15 @@ const A = {
       EV = fresh; rebuild();
       if(bc) bc.postMessage({t:'reset'});
     });
-    writeJSON(GO.DEMOKEY, null); writeJSON(GO.DEMOSTATE, null); writeJSON(GASTQKEY, null); U.guest = null; GUEST.seen = null; await refreshGuests();
+    Object.keys(DEV).forEach(k => { writeJSON('pinkus-ec-offen-' + k, null); writeJSON('pinkus-ec-geraet-' + k, null); }); writeJSON(GO.DEMOKEY, null); writeJSON(GO.DEMOSTATE, null); writeJSON(GASTQKEY, null); U.guest = null; GUEST.seen = null; await refreshGuests();
     U.cart = []; resetPause(); U.modal = null; U.view = 'kasse'; render();
     toast(ok ? 'Demo zurückgesetzt' : 'Zurücksetzen fehlgeschlagen', ok ? '' : 'warn');
   },
-  close(){ U.modal = null; render(); },
+  close(){
+    if(U.modal && U.modal.type === 'place' && (ecPending() || {}).card) U.modal = {type:'ecPaid', why:'taken'};
+    else if(!ecLocked()) U.modal = null;
+    render();
+  },
 };
 
 // Solange eine Buchung geschrieben wird (wenige ms), zählen weitere Tipps nicht: kein doppelter Beleg durch Doppeltippen
@@ -3089,7 +3251,7 @@ document.addEventListener('change', e => {
 });
 document.addEventListener('keydown', e => {
   if(e.key === 'Escape'){
-    if(U.modal){ U.modal = null; render(); }
+    if(U.modal) A.close();
     else if(U.bonOpen) closeBon();
     return;
   }

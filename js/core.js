@@ -180,7 +180,7 @@ function mulberry32(a){ return function(){ a |= 0; a = a + 0x6D2B79F5 | 0; let t
    - Belege sind von Natur aus nur anhängbar, nie änderbar (GoBD-freundlich) */
 const SCHEMA = 3;
 // App-Version: steht im Tab „Abend“ und wird dem Server gemeldet (Support: welches Tablet hat welchen Stand?)
-const APP_VERSION = '2026.12.15a';
+const APP_VERSION = '2026.12.15b';
 // Jede Kasse zählt ihre eigenen Belegnummern. Dadurch gibt es offline keine Kollision zwischen Tablets.
 const DEVCODE = {wn1:'WN1', wn2:'WN2', kerle:'KER', kaffee:'KAF'};
 const receiptId = (dev, n) => DEVCODE[dev] + '-' + n;
@@ -209,6 +209,7 @@ const REDUCE = {
   sale(S, e, d){
     const r = {nr:receiptId(e.dev, d.n), n:d.n, ts:e.ts, evId:e.id, dev:e.dev, drawer:d.drawer, user:e.user, lines:d.lines, total:d.total, pay:d.pay, kind:d.kind};
     if(d.pay === 'bar'){ r.given = d.given; r.change = d.change; }
+    if(d.ec) r.ec = d.ec; // Kartendaten vom EC-Gerät (nur letzte vier Stellen)
     // Gleiche Nummer zweimal (zwei Geräte als dieselbe Kasse angemeldet): nichts verwerfen, sichtbar markieren
     if(S.receipts.some(x => x.nr === r.nr)){ r.nr += '·' + e.id.slice(0, 4); r.conflict = 'Nummer doppelt'; }
     const late = lateFor(S, d.drawer); if(late){ r.late = late; r.conflict = r.conflict || late; }
@@ -224,6 +225,7 @@ const REDUCE = {
   storno(S, e, d){
     const r = {nr:receiptId(e.dev, d.n), n:d.n, ts:e.ts, evId:e.id, dev:e.dev, drawer:d.drawer, user:e.user, lines:d.lines, total:d.total, pay:d.pay,
       kind:'storno', stornoOf:d.of, given:d.total, change:0};
+    if(d.ec) r.ec = d.ec;
     if(S.receipts.some(x => x.nr === r.nr)){ r.nr += '·' + e.id.slice(0, 4); r.conflict = 'Nummer doppelt'; }
     const orig = S.receipts.find(x => x.nr === d.of);
     if(orig && !orig.stornoBy){ orig.stornoBy = r.nr; if(orig.orderId) S.orders = S.orders.filter(o => o.id !== orig.orderId); }
@@ -351,6 +353,7 @@ function ebonPack(r, extra){
     l:r.lines.map(l => [l.qty, l.name, l.price, l.vat])};
   if(r.pay === 'bar' && r.kind !== 'storno'){ o.g = r.given; o.c = r.change; }
   if(r.stornoOf) o.so = r.stornoOf;
+  if(r.ec) o.ec = {karte:r.ec.karte, nr:r.ec.nr, tid:r.ec.tid, beleg:r.ec.beleg, auth:r.ec.auth, sim:r.ec.sim ? 1 : undefined};
   if(extra && extra.place) o.pl = extra.place;
   if(r.tse) o.x = r.tse.failed ? {f:1} : {n:r.tse.txNr, c:r.tse.sigCounter, a:r.tse.start, e:r.tse.end,
     sg:r.tse.signature, pk:r.tse.publicKey, d:r.tse.processData, sim:r.tse.sim ? 1 : 0};
