@@ -25,6 +25,11 @@ create table if not exists pinkus.settings (
 insert into pinkus.settings (id) values (true) on conflict do nothing;
 -- Betriebsdaten für Belege und Export (Name, Anschrift, Steuernummer …), gepflegt von der Leitung
 alter table pinkus.settings add column if not exists business jsonb;
+-- Gäste-Bestellung: offen ja/nein, Schlüssel im QR-Code (neu erzeugen macht alte Codes ungültig), Karte als Rückfall
+alter table pinkus.settings add column if not exists guest_open boolean not null default false;
+alter table pinkus.settings add column if not exists guest_key text;
+alter table pinkus.settings add column if not exists guest_menu jsonb;
+alter table pinkus.settings add column if not exists guest_kaffee boolean not null default true; -- Kaffeebar besetzt?
 
 create table if not exists pinkus.devices (
   id         uuid primary key default gen_random_uuid(),
@@ -512,6 +517,196 @@ select dev, (data ->> 'n')::int as n, count(*) as anzahl, array_agg(seq order by
  group by dev, (data ->> 'n')::int
 having count(*) > 1;
 
+-- ---------- Gäste-Bestellung ----------
+-- Gäste bestellen ohne Anmeldung (Rolle anon) mit dem Schlüssel aus dem QR-Code. Eine Gastbestellung ist kein Umsatz:
+-- die Kasse übernimmt sie als normalen Pausen-Bon und kassiert dort. Preise rechnet immer der Server.
+create table if not exists pinkus.guest_orders (
+  id         uuid primary key default gen_random_uuid(),
+  secret     text not null default encode(extensions.gen_random_bytes(16), 'hex'),
+  code       text not null,
+  name       text not null,
+  area       text not null check (area in ('whynot', 'kerle', 'kaffee')),
+  lines      jsonb not null,
+  total      integer not null,
+  status     text not null default 'neu' check (status in ('neu', 'angenommen', 'bezahlt', 'abgelehnt')),
+  kasse      text,                                     -- welche Kasse sie angenommen hat
+  info       jsonb,                                    -- Beleg, Platz oder Grund der Ablehnung
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists guest_orders_open on pinkus.guest_orders (created_at) where status in ('neu', 'angenommen');
+
+-- Karte für Gäste: die gepflegte Karte, sonst die zuletzt von einer Kasse mitgeschickte (eingebaute) Karte
+create or replace function pinkus.guest_menu()
+returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select case when exists (select 1 from pinkus.products)
+    then coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.data ->> 'name', 'sub', coalesce(p.data ->> 'sub', ''),
+                    'price', (p.data ->> 'price')::int, 'cat', p.data ->> 'cat', 'stations', p.data -> 'stations',
+                    'variants', case when jsonb_typeof(p.data -> 'variants') = 'array' then p.data -> 'variants' else '[]'::jsonb end)
+                    order by p.sort, p.id) from pinkus.products p where p.active), '[]'::jsonb)
+    else coalesce((select guest_menu from pinkus.settings where id), '[]'::jsonb) end
+$$;
+
+create or replace function public.pinkus_guest_menu(p_key text)
+returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  s pinkus.settings;
+begin
+  select * into s from pinkus.settings where id;
+  if s.guest_key is null or coalesce(p_key, '') <> s.guest_key then
+    raise exception 'Dieser QR-Code ist nicht mehr gültig' using errcode = '28000';
+  end if;
+  return jsonb_build_object('open', s.guest_open, 'kaffee', s.guest_kaffee, 'business', s.business ->> 'name', 'menu', pinkus.guest_menu());
+end $$;
+
+create or replace function public.pinkus_guest_order(p_key text, p_name text, p_area text, p_lines jsonb)
+returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  s      pinkus.settings;
+  m      jsonb := pinkus.guest_menu();
+  l      jsonb;
+  p      jsonb;
+  v_qty  integer;
+  v_var  text;
+  v_out  jsonb := '[]'::jsonb;
+  v_sum  integer := 0;
+  v_name text := left(btrim(regexp_replace(coalesce(p_name, ''), '[[:cntrl:]<>]', '', 'g')), 30);
+  v_code text;
+  r      pinkus.guest_orders;
+begin
+  select * into s from pinkus.settings where id;
+  if s.guest_key is null or coalesce(p_key, '') <> s.guest_key then
+    raise exception 'Dieser QR-Code ist nicht mehr gültig' using errcode = '28000';
+  end if;
+  if not s.guest_open then
+    raise exception 'Bestellen ist gerade nicht möglich. Bitte direkt an der Theke bestellen.' using errcode = '55000';
+  end if;
+  -- Schutz vor Überlastung und Spielerei
+  if (select count(*) from pinkus.guest_orders where created_at > now() - interval '1 minute') >= 40
+     or (select count(*) from pinkus.guest_orders where status in ('neu', 'angenommen') and created_at > now() - interval '12 hours') >= 200 then
+    raise exception 'Gerade sehr viele Bestellungen. Bitte gleich noch einmal versuchen oder an der Theke bestellen.' using errcode = '53400';
+  end if;
+  if v_name = '' then raise exception 'Bitte einen Namen angeben' using errcode = '22023'; end if;
+  if coalesce(p_area, '') not in ('whynot', 'kerle', 'kaffee') then raise exception 'Bitte eine Theke wählen' using errcode = '22023'; end if;
+  if p_area = 'kaffee' and not s.guest_kaffee then raise exception 'Die Kaffeebar ist heute nicht besetzt' using errcode = '22023'; end if;
+  if jsonb_typeof(p_lines) is distinct from 'array' or jsonb_array_length(p_lines) not between 1 and 15 then
+    raise exception 'Bestellung leer oder zu groß' using errcode = '22023';
+  end if;
+  for l in select * from jsonb_array_elements(p_lines) loop
+    select x into p from jsonb_array_elements(m) x where x ->> 'id' = l ->> 'pid';
+    if p is null then raise exception 'Ein Getränk gibt es nicht mehr auf der Karte' using errcode = '22023'; end if;
+    if jsonb_typeof(p -> 'stations') = 'array' and not (p -> 'stations') ? (case when p_area = 'kaffee' then 'kaffee' else 'bar' end) then
+      raise exception '% gibt es an dieser Theke nicht', p ->> 'name' using errcode = '22023';
+    end if;
+    if coalesce(l ->> 'qty', '') !~ '^[0-9]{1,2}$' or (l ->> 'qty')::int not between 1 and 10 then
+      raise exception 'Menge 1 bis 10' using errcode = '22023';
+    end if;
+    v_qty := (l ->> 'qty')::int;
+    v_var := nullif(l ->> 'variant', '');
+    if jsonb_array_length(coalesce(p -> 'variants', '[]'::jsonb)) > 0 then
+      if v_var is null or not (p -> 'variants') ? v_var then raise exception 'Bitte eine Sorte wählen' using errcode = '22023'; end if;
+    else
+      v_var := null;
+    end if;
+    v_out := v_out || jsonb_build_array(jsonb_build_object('pid', p ->> 'id',
+      'name', (p ->> 'name') || coalesce(' · ' || v_var, ''), 'variant', v_var, 'qty', v_qty, 'price', (p ->> 'price')::int));
+    v_sum := v_sum + v_qty * (p ->> 'price')::int;
+    p := null;
+  end loop;
+  -- vierstelliger Code, eindeutig unter den offenen Bestellungen
+  loop
+    v_code := (1000 + floor(random() * 9000))::int::text;
+    exit when not exists (select 1 from pinkus.guest_orders where code = v_code and status in ('neu', 'angenommen'));
+  end loop;
+  insert into pinkus.guest_orders (code, name, area, lines, total) values (v_code, v_name, p_area, v_out, v_sum) returning * into r;
+  perform realtime.send(jsonb_build_object('t', 'gast'), 'gast', 'pinkus', false);
+  return jsonb_build_object('id', r.id, 'secret', r.secret, 'code', r.code, 'name', r.name, 'area', r.area,
+                            'lines', r.lines, 'total', r.total, 'status', r.status);
+end $$;
+
+-- Stand für den Gast: nur mit dem Geheimnis seiner Bestellung
+create or replace function public.pinkus_guest_status(p_id uuid, p_secret text)
+returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  r pinkus.guest_orders;
+begin
+  select * into r from pinkus.guest_orders where id = p_id and secret = coalesce(p_secret, '');
+  if not found then raise exception 'Bestellung nicht gefunden' using errcode = 'P0002'; end if;
+  return jsonb_build_object('id', r.id, 'code', r.code, 'name', r.name, 'area', r.area, 'lines', r.lines, 'total', r.total,
+                            'status', r.status, 'place', r.info ->> 'place', 'reason', r.info ->> 'reason');
+end $$;
+
+-- Kasse: Gäste-Bestellung öffnen/schließen. Beim Öffnen schickt die Kasse ihre Karte mit (Rückfall, solange die
+-- Karte nie auf dem Server gepflegt wurde). p_rotate = neuer Schlüssel, alte QR-Codes werden ungültig.
+create or replace function public.pinkus_guest_setup(p_token text, p_open boolean, p_menu jsonb default null, p_rotate boolean default false, p_kaffee boolean default null)
+returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  d pinkus.devices;
+  s pinkus.settings;
+begin
+  d := pinkus.device_for(p_token);
+  if d.kasse = 'buero' then raise exception 'Das Büro-Gerät nimmt keine Bestellungen an' using errcode = '42501'; end if;
+  if p_menu is not null and (jsonb_typeof(p_menu) <> 'array' or jsonb_array_length(p_menu) > 300 or length(p_menu::text) > 200000) then
+    raise exception 'Ungültige Karte' using errcode = '22023';
+  end if;
+  update pinkus.settings set
+    guest_open = coalesce(p_open, guest_open),
+    guest_key  = case when guest_key is null or p_rotate then encode(extensions.gen_random_bytes(12), 'hex') else guest_key end,
+    guest_menu = coalesce(p_menu, guest_menu),
+    guest_kaffee = coalesce(p_kaffee, guest_kaffee)
+  where id returning * into s;
+  delete from pinkus.guest_orders where created_at < now() - interval '2 days';
+  return jsonb_build_object('open', s.guest_open, 'key', s.guest_key);
+end $$;
+
+-- Kasse: offene Bestellungen (neu, oder von dieser Kasse angenommen) der letzten 12 Stunden, dazu der Stand
+create or replace function public.pinkus_guest_list(p_token text)
+returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  d pinkus.devices;
+  s pinkus.settings;
+begin
+  d := pinkus.device_for(p_token);
+  select * into s from pinkus.settings where id;
+  return jsonb_build_object('open', s.guest_open, 'key', s.guest_key, 'orders',
+    coalesce((select jsonb_agg(jsonb_build_object('id', g.id, 'code', g.code, 'name', g.name, 'area', g.area, 'lines', g.lines,
+                     'total', g.total, 'status', g.status, 'kasse', g.kasse, 'created', (extract(epoch from g.created_at) * 1000)::bigint)
+                     order by g.created_at)
+                from pinkus.guest_orders g
+               where g.created_at > now() - interval '12 hours'
+                 and (g.status = 'neu' or (g.status = 'angenommen' and g.kasse = d.kasse))), '[]'::jsonb));
+end $$;
+
+-- Kasse: Stand ändern. neu → angenommen (nur eine Kasse), angenommen → neu (zurückgeben), → bezahlt, → abgelehnt
+create or replace function public.pinkus_guest_update(p_token text, p_id uuid, p_status text, p_info jsonb default null)
+returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  d pinkus.devices;
+  r pinkus.guest_orders;
+begin
+  d := pinkus.device_for(p_token);
+  select * into r from pinkus.guest_orders where id = p_id for update;
+  if not found then raise exception 'Bestellung nicht gefunden' using errcode = 'P0002'; end if;
+  if not (
+       (p_status = 'angenommen' and r.status = 'neu')
+    or (p_status = 'neu' and r.status = 'angenommen' and r.kasse = d.kasse)
+    or (p_status = 'bezahlt' and r.status in ('neu', 'angenommen') and coalesce(r.kasse, d.kasse) = d.kasse)
+    or (p_status = 'abgelehnt' and (r.status = 'neu' or (r.status = 'angenommen' and r.kasse = d.kasse)))) then
+    raise exception 'Diese Bestellung wurde schon an einer anderen Kasse bearbeitet' using errcode = '40001';
+  end if;
+  update pinkus.guest_orders set status = p_status, kasse = case when p_status = 'neu' then null else d.kasse end,
+         info = case when p_info is null then info else left(p_info::text, 500)::jsonb end, updated_at = now()
+   where id = p_id returning * into r;
+  return jsonb_build_object('id', r.id, 'status', r.status, 'kasse', r.kasse);
+end $$;
+
 -- ---------- Betriebsdaten speichern (nur Leitung, mit PIN) ----------
 -- Änderungen landen im selben unveränderlichen Protokoll wie die Getränkekarte (product_id = '_betrieb').
 create or replace function public.pinkus_business_save(p_token text, p_user text, p_pin text, p_data jsonb)
@@ -618,6 +813,18 @@ revoke execute on function public.pinkus_products_save(text, text, text, jsonb) 
 grant execute on function public.pinkus_products(text) to anon, authenticated;
 grant execute on function public.pinkus_product_log(text, integer) to anon, authenticated;
 grant execute on function public.pinkus_products_save(text, text, text, jsonb) to anon, authenticated;
+revoke execute on function public.pinkus_guest_menu(text) from public;
+revoke execute on function public.pinkus_guest_order(text, text, text, jsonb) from public;
+revoke execute on function public.pinkus_guest_status(uuid, text) from public;
+revoke execute on function public.pinkus_guest_setup(text, boolean, jsonb, boolean, boolean) from public;
+revoke execute on function public.pinkus_guest_list(text) from public;
+revoke execute on function public.pinkus_guest_update(text, uuid, text, jsonb) from public;
+grant execute on function public.pinkus_guest_menu(text) to anon, authenticated;
+grant execute on function public.pinkus_guest_order(text, text, text, jsonb) to anon, authenticated;
+grant execute on function public.pinkus_guest_status(uuid, text) to anon, authenticated;
+grant execute on function public.pinkus_guest_setup(text, boolean, jsonb, boolean, boolean) to anon, authenticated;
+grant execute on function public.pinkus_guest_list(text) to anon, authenticated;
+grant execute on function public.pinkus_guest_update(text, uuid, text, jsonb) to anon, authenticated;
 revoke execute on function public.pinkus_business_save(text, text, text, jsonb) from public;
 grant execute on function public.pinkus_business_save(text, text, text, jsonb) to anon, authenticated;
 revoke execute on function public.pinkus_report_events(text, text, text, bigint, bigint, bigint, integer) from public;

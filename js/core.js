@@ -180,7 +180,7 @@ function mulberry32(a){ return function(){ a |= 0; a = a + 0x6D2B79F5 | 0; let t
    - Belege sind von Natur aus nur anhängbar, nie änderbar (GoBD-freundlich) */
 const SCHEMA = 3;
 // App-Version: steht im Tab „Abend“ und wird dem Server gemeldet (Support: welches Tablet hat welchen Stand?)
-const APP_VERSION = '2026.12.14e';
+const APP_VERSION = '2026.12.15a';
 // Jede Kasse zählt ihre eigenen Belegnummern. Dadurch gibt es offline keine Kollision zwischen Tablets.
 const DEVCODE = {wn1:'WN1', wn2:'WN2', kerle:'KER', kaffee:'KAF'};
 const receiptId = (dev, n) => DEVCODE[dev] + '-' + n;

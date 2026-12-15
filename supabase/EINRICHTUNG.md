@@ -149,6 +149,21 @@ Protokoll „Letzte Änderungen“. Die Kassen holen die Daten mit der Getränke
 Z-Bon und E-Bon; der DSFinV-K-Export nimmt sie ebenfalls. Solange Name und Anschrift fehlen, zeigt die
 Verwaltung einen Hinweis.
 
+## Gäste-Bestellung
+
+Gäste scannen einen QR-Code, wählen am Handy Getränke für die Pause und bezahlen an der Theke. Eine Gastbestellung
+ist noch **kein Umsatz**: erst beim Kassieren entsteht wie immer ein Beleg mit TSE-Signatur.
+
+1. `supabase/schema.sql` ausführen (legt Tabelle `pinkus.guest_orders` und die `pinkus_guest_…`-Funktionen an).
+2. An einer Kasse im Tab **Abend → Gäste-Bestellung** den Schalter einschalten. Dann „QR-Code zeigen und drucken“.
+3. Bestellungen erscheinen an der gewählten Theke im Bon und unter **Pause → Gäste**. „Kassieren“ legt sie auf den
+   Bon; nach Platzwahl und Zahlung sieht der Gast seinen Platz auf dem Handy.
+
+Gut zu wissen: Preise rechnet immer der Server. Der QR-Code bleibt gültig, bis die Leitung „Neuer QR-Code“ wählt.
+Der Tagesabschluss schließt die Gäste-Bestellung, am nächsten Abend muss sie wieder eingeschaltet werden.
+Gespeichert wird nur der angegebene Name; Bestellungen, die älter als 2 Tage sind, werden beim nächsten Ein- oder
+Ausschalten gelöscht. Grenzen gegen Missbrauch: 40 Bestellungen pro Minute, 200 offene, 10 Stück je Getränk.
+
 ## Auswertungen und Export
 
 Nur für die Leitung: am Tablet unter **Verwaltung → Auswertungen**, im Büro als eigener Reiter.

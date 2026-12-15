@@ -527,6 +527,23 @@ small,.t-sub,.eyebrow,.tag,.pill,.badge,.fine,.legend{letter-spacing:.01em}
 .paper .qr{display:block;width:150px;height:150px;margin:10px auto 0}
 .paper .tsebad{color:#B3261E;font-weight:700;margin-bottom:4px}
 .ebon{text-align:center}
+.gstrip{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 10px 8px;padding:10px 12px 10px 14px;min-height:56px;border-radius:12px;background:color-mix(in srgb,var(--accent) 22%,var(--panel));color:var(--fg);text-align:left;font:inherit}
+button.gstrip{width:calc(100% - 20px)}
+.gstrip b,.gcard header b{display:block}
+.gstrip small,.gcard small{color:var(--muted);font-size:13px}
+.gstrip .go{font-size:20px}
+.ggrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;align-items:start}
+.gcard{background:var(--panel);border-radius:var(--r);padding:16px}
+.gcard header{display:flex;align-items:center;gap:14px}
+.gcard header span{flex:1;min-width:0;overflow-wrap:anywhere}
+.gcard .gcode{font-size:26px;letter-spacing:.04em;font-variant-numeric:tabular-nums;color:var(--accent)}
+.gcard ul{list-style:none;margin:12px 0;padding:0;display:grid;gap:4px}
+.gacts{display:flex;gap:8px}
+.gacts .primary{flex:1}
+.paper.poster{text-align:center;margin:0 auto}
+.poster h3{font-size:22px;margin:0 0 12px}
+.poster .qr.big{display:block;width:min(280px,70vw);height:auto;margin:0 auto 12px}
+.seg .badge{margin-left:4px}
 .ebon .ebon-link{color:var(--accent)}
 .ebon .qr.big{display:block;width:min(320px,80vw);height:auto;margin:0 auto 14px;border-radius:12px}
 @media print{
@@ -535,6 +552,11 @@ small,.t-sub,.eyebrow,.tag,.pill,.badge,.fine,.legend{letter-spacing:.01em}
   body.printing #modal .scrim, body.printing #modal .sh-head, body.printing #modal .sh-foot{display:none!important}
   body.printing #modal .overlay, body.printing #modal .sheet, body.printing #modal .sh-body{position:static!important;transform:none!important;box-shadow:none!important;background:#fff!important;padding:0!important;margin:0!important;max-height:none!important;overflow:visible!important;width:auto!important;animation:none!important}
   body.printing .paper{width:72mm!important;background:#fff!important;color:#000!important;padding:0!important}
+  body.printing .poster{width:150mm!important;margin:10mm auto 0!important}
+  body.printing .poster h3{font-size:34pt!important}
+  body.printing .poster p{font-size:18pt!important;line-height:1.5!important}
+  body.printing .poster .qr.big{width:120mm!important}
+  body.printing #modal p.ebon{display:none!important}
 }
 .paper .vt{display:grid;grid-template-columns:auto 1fr 1fr 1fr;gap:0 8px;text-align:right}
 .paper .vt span:nth-child(4n+1){text-align:left}
@@ -685,6 +707,7 @@ small,.t-sub,.eyebrow,.tag,.pill,.badge,.fine,.legend{letter-spacing:.01em}
 <script src="js/tse.js"></script>
 <script src="js/report.js"></script>
 <script src="js/export.js"></script>
+<script src="js/guest.js"></script>
 <script>
 (function(){
 "use strict";
@@ -900,6 +923,7 @@ async function syncNow(){
     try { await refresh(); } catch(e){}
     // 0) Karte zuerst: Bestellungen anderer Kassen können schon neue Getränke enthalten
     try { await refreshProducts(); } catch(e){ console.warn('Pinkus: Karte nicht abgerufen', e.message); }
+    try { await refreshGuests(); } catch(e){ console.warn('Pinkus: Gast-Bestellungen nicht abgerufen', e.message); }
     // 1) Ausstehendes hochladen, in Paketen und in Buchungsreihenfolge
     let out = EV.filter(e => !e.seq).sort((a, b) => a.ts - b.ts);
     while(out.length){
@@ -1117,6 +1141,94 @@ const waitText = sec => sec >= 60 ? `${Math.ceil(sec / 60)} min` : `${sec} s`;
 applyKarte();
 applyBusiness();
 
+/* ================= Gäste-Bestellung ================= */
+/* Gäste bestellen auf gast.html (QR-Code im Foyer) für die Pause. Das ist noch kein Umsatz: die Kasse übernimmt die
+   Bestellung in den Bon, vergibt den Platz und kassiert wie immer. Danach erfährt der Gast Platz und Stand.
+   Kann „bezahlt“ gerade nicht gemeldet werden (WLAN weg), wartet die Meldung in GASTQKEY und geht später raus. */
+const GO = window.PinkusGuest;
+const GASTQKEY = 'pinkus-gast-meldungen';
+const GUEST = {ok:false, open:false, key:'', orders:[], seen:null, busy:false};
+const guestDemo = GO.demoStore(localStorage);
+const guestMenu = () => GO.menuFrom(P);
+function setGuestOrders(list){
+  const queued = new Set(readJSON(GASTQKEY, []).map(x => x.id));
+  GUEST.orders = list.filter(o => !queued.has(o.id));
+  // Nur wirklich Neues an der eigenen Theke melden, nicht den Bestand beim Start
+  const ids = guestMine().filter(o => o.status === 'neu').map(o => o.id);
+  const fresh = GUEST.seen ? GUEST.orders.filter(o => ids.includes(o.id) && !GUEST.seen.has(o.id)) : [];
+  GUEST.seen = new Set([...(GUEST.seen || []), ...ids]);
+  return fresh;
+}
+const guestMine = () => office() ? [] : GUEST.orders.filter(o => GO.forDrawer(o, DEV[U.dev].drawer));
+const guestNew = () => guestMine().filter(o => !U.guest || U.guest.id !== o.id);
+function guestAnnounce(fresh){
+  if(!fresh.length || !U.user) return;
+  toast(fresh.length === 1 ? `Neue Gast-Bestellung: ${fresh[0].name} · Code ${fresh[0].code}` : `${fresh.length} neue Gast-Bestellungen`, 'ok');
+  haptic([20, 40, 20]);
+}
+async function refreshGuests(){
+  if(office()) return;
+  if(!live()){
+    const st = readJSON(GO.DEMOSTATE, {});
+    GUEST.ok = true; GUEST.open = st.open !== false; GUEST.key = 'demo';
+    const since = Date.now() - 12 * 3600000;
+    guestAnnounce(setGuestOrders(guestDemo.list().filter(o => o.created > since && (o.status === 'neu' || (o.status === 'angenommen' && o.kasse === U.dev)))));
+    return;
+  }
+  await flushGuests();
+  const res = await optRpc('pinkus_guest_list', {p_token:SY.token});
+  if(!res || !Array.isArray(res.orders)){ GUEST.ok = false; return; } // schema.sql noch nicht eingespielt
+  GUEST.ok = true; GUEST.open = !!res.open; GUEST.key = res.key || '';
+  guestAnnounce(setGuestOrders(res.orders));
+}
+async function guestUpdate(id, status, info){
+  if(live()) return rpc(SY, 'pinkus_guest_update', {p_token:SY.token, p_id:id, p_status:status, p_info:info || null});
+  const from = {angenommen:['neu'], neu:['angenommen'], bezahlt:['neu', 'angenommen'], abgelehnt:['neu', 'angenommen']}[status];
+  const r = guestDemo.update(id, from, {status, kasse: status === 'neu' ? null : U.dev, ...(info || {})});
+  if(!r) throw Object.assign(new Error('Diese Bestellung wurde schon an einer anderen Kasse bearbeitet'), {code:'40001'});
+  return r;
+}
+// Meldung ablegen und senden: der Verkauf ist gebucht, die Meldung an den Gast darf ihn nie aufhalten
+function guestReport(id, status, info){
+  writeJSON(GASTQKEY, readJSON(GASTQKEY, []).concat([{id, status, info:info || null, at:Date.now()}]));
+  GUEST.orders = GUEST.orders.filter(o => o.id !== id);
+  return flushGuests().catch(() => {});
+}
+async function flushGuests(){
+  if(GUEST.flushing) return;
+  GUEST.flushing = true;
+  try {
+    for(let x; (x = readJSON(GASTQKEY, [])[0]);){
+      try { await guestUpdate(x.id, x.status, x.info); }
+      // Abgelehnt oder unbekannt: nicht ewig wiederholen. Netzfehler und Serverprobleme: später noch einmal.
+      catch(e){ if(!['40001', 'P0002', '22P02'].includes(e.code) && Date.now() - x.at < 12 * 3600000) return; }
+      writeJSON(GASTQKEY, readJSON(GASTQKEY, []).filter(y => y.at !== x.at || y.id !== x.id));
+    }
+  } finally { GUEST.flushing = false; }
+}
+async function guestSetup(open, rotate){
+  if(live()) {
+    const r = await rpc(SY, 'pinkus_guest_setup', {p_token:SY.token, p_open:open, p_menu:guestMenu(), p_rotate:!!rotate, p_kaffee:S.ev.kaffeeOpen});
+    GUEST.ok = true; GUEST.open = !!r.open; GUEST.key = r.key || '';
+  } else {
+    const st = readJSON(GO.DEMOSTATE, {});
+    writeJSON(GO.DEMOSTATE, {open: open == null ? st.open !== false : open, kaffee: S.ev.kaffeeOpen});
+    await refreshGuests();
+  }
+}
+// Kaffeebar auf/zu oder Abschluss gebucht: die Gast-Seite soll es wissen. Scheitert das, bleibt die Kasse unberührt.
+function guestSync(open){ if(GUEST.ok && (GUEST.open || open === false)) guestSetup(open).then(render, e => console.warn('Pinkus: Gast-Seite nicht aktualisiert', e.message)); }
+function guestLink(){
+  const base = location.origin + location.pathname.replace(/[^/]*$/, '') + 'gast.html#';
+  return live() ? base + new URLSearchParams({u:SY.url, a:SY.key, k:GUEST.key}) : base + 'demo';
+}
+// Übernommene Bestellung wieder freigeben (Bon geleert, Gerät gewechselt …)
+function releaseGuest(){
+  const g = U.guest; if(!g) return;
+  U.guest = null;
+  guestReport(g.id, 'neu').then(() => refreshGuests()).then(render, () => {});
+}
+
 /* ================= TSE ================= */
 /* Jeder Verkauf und jedes Storno wird direkt nach dem Buchen von der TSE signiert. Die Signatur ist ein eigenes
    Ereignis („tse“), das am Beleg hängt. Antwortet die TSE nicht (z. B. Cloud-TSE ohne WLAN), wird der Ausfall am
@@ -1157,7 +1269,7 @@ let devInit = 'wn1';
 try { const d = localStorage.getItem(DEVKEY); if(d && DEV[d]) devInit = d; } catch(e){}
 if(SY && DEV[SY.kasse]) devInit = SY.kasse;
 const U = {rep:{preset:'monat', from:'', to:'', status:'idle', evs:null}, dev:devInit, user:null, pinUser:null, pin:'', view:'kasse', cat:'fav', cart:[], mode:'now', pauseOn:false, place:null, placeName:'',
-  ptab:'plan', pfilter:null, bfilter:'dev', modal:null, popKey:null, bonOpen:false,
+  ptab:'plan', pfilter:null, bfilter:'dev', modal:null, popKey:null, bonOpen:false, guest:null,
   pair:{url:'', key:'', code:'', kasse:devInit, name:''}, pairBusy:false, pinMsg:'', pinBusy:false};
 
 // Nur Prototyp: Hauptschrift im Tab „Abend“ umschalten, um Kandidaten am echten Layout zu vergleichen
@@ -1463,6 +1575,7 @@ function bonHTML(){
     ${bar}
     <div class="bon-head"><span class="grab" aria-hidden="true"></span><b>Bon</b><div class="bon-acts">${U.cart.length || U.pauseOn ? '<button class="btn sm ghost" data-a="clearCart">Leeren</button>' : ''}<button class="x bon-x" data-a="bonClose" aria-label="Bon zuklappen">×</button></div></div>
     ${closed ? `<p class="notice">${closed}</p>` : ''}
+    ${guestStrip()}
     <div class="bon-lines" data-keep="bon">${lines}</div>
     <div class="bon-foot">
       <div class="total"><span>Summe</span><b>${EUR(total)}</b></div>
@@ -1472,6 +1585,34 @@ function bonHTML(){
   </aside>`;
 }
 
+/* ---------- Gäste-Bestellungen ---------- */
+function guestStrip(){
+  if(U.guest) return `<div class="gstrip on"><span><b>Gast ${esc(U.guest.name)}</b><small>Code ${esc(U.guest.code)}</small></span><button class="btn sm ghost" data-a="guestBack">Zurückgeben</button></div>`;
+  const n = guestNew().length;
+  return n ? `<button class="gstrip" data-a="nav" data-v="pause" data-tab="gaeste"><span><b>${n} Gast-Bestellung${n === 1 ? '' : 'en'}</b><small>${n === 1 ? 'wartet' : 'warten'} aufs Bezahlen</small></span><span class="go" aria-hidden="true">→</span></button>` : '';
+}
+function guestCard(o, mine){
+  const min = Math.max(0, Math.floor((Date.now() - o.created) / 60000));
+  return `<article class="gcard">
+    <header><b class="gcode">${esc(o.code)}</b><span><b>${esc(o.name)}</b><small>${mine ? '' : GO.AREAS[o.area] + ' · '}${o.status === 'angenommen' ? 'hier schon übernommen' : min < 1 ? 'gerade eben' : `vor ${min} min`}</small></span><strong>${EUR(o.total)}</strong></header>
+    <ul>${o.lines.map(l => `<li><b>${l.qty}×</b> ${esc(l.name)}</li>`).join('')}</ul>
+    <div class="gacts"><button class="btn sm ghost" data-a="guestNoAsk" data-v="${o.id}">Ablehnen</button><button class="btn sm primary" data-a="guestTake" data-v="${o.id}" ${GUEST.busy ? 'disabled' : ''}>Kassieren</button></div>
+  </article>`;
+}
+function gaesteHTML(){
+  const mine = guestNew(), rest = GUEST.orders.filter(o => !GO.forDrawer(o, DEV[U.dev].drawer));
+  if(!mine.length && !rest.length) return `<div class="card"><b>${GUEST.open ? 'Keine offenen Gast-Bestellungen' : 'Gäste-Bestellung ist geschlossen'}</b>
+    <p class="muted" style="margin:4px 0 0">${GUEST.open ? 'Neue Bestellungen erscheinen hier von selbst.' : 'Im Tab „Abend“ lässt sie sich öffnen, dort gibt es auch den QR-Code.'}</p></div>`;
+  return `${mine.length ? `<div class="ggrid">${mine.map(o => guestCard(o, true)).join('')}</div>` : `<p class="muted">Für ${DRAWER[DEV[U.dev].drawer].name} ist gerade nichts offen.</p>`}
+    ${rest.length ? `<div class="sec-title" style="margin-top:22px"><h2>Andere Theken</h2></div><div class="ggrid">${rest.map(o => guestCard(o, false)).join('')}</div>` : ''}`;
+}
+function guestSettings(){
+  if(live() && !GUEST.ok) return '<b>Noch nicht eingerichtet</b><p class="muted" style="margin:4px 0 0">Auf dem Server fehlt die neue Version von supabase/schema.sql, oder es besteht gerade keine Verbindung.</p>';
+  return `<div class="setrow"><span><label id="lblGast">Gäste können bestellen</label><small>${GUEST.open ? 'Bestellungen erscheinen im Tab „Pause“ unter „Gäste“' : 'Die Gast-Seite zeigt „geschlossen“'}</small></span>
+      <button class="switch ${GUEST.open ? 'on' : ''}" role="switch" aria-checked="${GUEST.open}" aria-labelledby="lblGast" data-a="guestToggle"></button></div>
+    <div class="actions"><button class="btn sm" data-a="guestQr" ${GUEST.key ? '' : 'disabled'}>QR-Code zeigen und drucken</button>${isLeitung() && live() && GUEST.key ? '<button class="btn sm ghost" data-a="guestRotateAsk">Neuer QR-Code</button>' : ''}</div>`;
+}
+
 /* ---------- Pause ---------- */
 function pauseHTML(){
   const f = U.pfilter || DEV[U.dev].station;
@@ -1479,10 +1620,12 @@ function pauseHTML(){
   const seg = `<div class="seg" role="group" aria-label="Ansicht">
     <button class="${U.ptab === 'plan' ? 'on' : ''}" data-a="ptab" data-v="plan">Tischplan</button>
     <button class="${U.ptab === 'tische' ? 'on' : ''}" data-a="ptab" data-v="tische">Nach Tischen</button>
-    <button class="${U.ptab === 'summen' ? 'on' : ''}" data-a="ptab" data-v="summen">Summen</button></div>`;
-  const chips = U.ptab === 'plan' ? '' : `<div class="chips" role="group" aria-label="Zubereitung">${[['alle','Alles'],['whynot','Why Not'],['kerle','Kerle'],['kaffee','Kaffeebar']].map(([k, l]) => `<button class="chip ${f === k ? 'on' : ''}" data-a="pfilter" data-v="${k}">${l}</button>`).join('')}</div>`;
+    <button class="${U.ptab === 'summen' ? 'on' : ''}" data-a="ptab" data-v="summen">Summen</button>
+    <button class="${U.ptab === 'gaeste' ? 'on' : ''}" data-a="ptab" data-v="gaeste">Gäste${guestNew().length ? ` <span class="badge">${guestNew().length}</span>` : ''}</button></div>`;
+  const chips = U.ptab === 'plan' || U.ptab === 'gaeste' ? '' : `<div class="chips" role="group" aria-label="Zubereitung">${[['alle','Alles'],['whynot','Why Not'],['kerle','Kerle'],['kaffee','Kaffeebar']].map(([k, l]) => `<button class="chip ${f === k ? 'on' : ''}" data-a="pfilter" data-v="${k}">${l}</button>`).join('')}</div>`;
   let body = '';
   if(U.ptab === 'plan') body = planHTML();
+  else if(U.ptab === 'gaeste') body = gaesteHTML();
   else if(U.ptab === 'tische') body = tischeHTML(f);
   else body = summenHTML(f);
   return `<section class="main">
@@ -1619,6 +1762,10 @@ function abendHTML(){
             <div class="stepper"><button data-a="kerle" data-v="-1" aria-label="Ein Platz weniger" ${ev.kerleSlots <= kerleMin() ? 'disabled' : ''}>−</button><span>${ev.kerleSlots}</span><button data-a="kerle" data-v="1" aria-label="Ein Platz mehr" ${ev.kerleSlots >= 16 ? 'disabled' : ''}>+</button></div></div>
         </div>
       </div>
+    </div>
+    <div>
+      <div class="sec-title"><h2>Gäste-Bestellung</h2><p>Gäste bestellen am Handy für die Pause und bezahlen an der Theke.</p></div>
+      <div class="cards3"><div class="card">${guestSettings()}</div></div>
     </div>
     <div>
       <div class="sec-title"><h2>Kassenabschluss</h2></div>
@@ -2189,6 +2336,21 @@ function modalHTML(){
         <p><a class="ebon-link" href="${esc(ebonLink(r))}" target="_blank" rel="noopener">So sieht der Gast den Beleg ↗</a></p></div>`,
         `<button class="btn ghost" data-a="openReceipt" data-v="${r.nr}">Zurück zum Beleg</button><button class="btn primary" data-a="close">Fertig</button>`, 'narrow');
     }
+    case 'guestQr': {
+      let qr;
+      try { qr = window.PinkusQR.toSVG(window.PinkusQR.encode(guestLink(), 'L'), {cls:'qr big', label:'QR-Code: für die Pause bestellen'}); }
+      catch(e){ qr = '<p class="note bad">Der Link ist zu lang für einen QR-Code.</p>'; }
+      return sheet('QR-Code für Gäste', `<div class="paper poster"><h3>Für die Pause bestellen</h3>${qr}<p>1. Code scannen und Getränke wählen<br>2. An der Theke bezahlen<br>3. In der Pause abholen</p></div>
+        <p class="ebon"><a class="ebon-link" href="${esc(guestLink())}" target="_blank" rel="noopener">So sieht der Gast die Karte ↗</a></p>`,
+        `<button class="btn ghost" data-a="close">Fertig</button><button class="btn primary" data-a="printPoster">Aushang drucken</button>`, 'narrow');
+    }
+    case 'guestNo': {
+      const o = GUEST.orders.find(x => x.id === m.id);
+      if(!o){ U.modal = null; return ''; }
+      return sheet(`Bestellung ${esc(o.code)} ablehnen?`, `<p style="margin:0 0 12px">${esc(o.name)} sieht den Grund auf dem Handy.</p><div class="vgrid">${['Leider ausverkauft', 'Zu spät für diese Pause', 'Nicht bezahlt', 'Bitte an der Theke nachfragen'].map(r => `<button data-a="guestNo" data-v="${r}">${r}</button>`).join('')}</div>`, '<button class="btn ghost" data-a="close">Abbrechen</button>', 'narrow');
+    }
+    case 'guestRotate':
+      return sheet('Neuen QR-Code erzeugen?', '<p style="margin:0">Alle bisher gedruckten QR-Codes werden sofort ungültig und müssen neu ausgehängt werden.</p>', '<button class="btn ghost" data-a="close">Abbrechen</button><button class="btn danger" data-a="guestRotate">Neu erzeugen</button>', 'narrow');
     case 'stornoAsk': {
       const r = S.receipts.find(x => x.nr === m.nr);
       const o = r.orderId && S.orders.find(x => x.id === r.orderId);
@@ -2364,7 +2526,7 @@ async function finalize(pay, given){
 async function doFinalize(pay, given){
   const d = DEV[U.dev], dev = U.dev;
   const pause = hasPauseItems();
-  const cart = U.cart.map(c => ({...c})), place = U.place, placeName = U.placeName.trim();
+  const cart = U.cart.map(c => ({...c})), place = U.place, placeName = U.placeName.trim(), guest = U.guest;
   // Prüfen und Buchen in derselben Sperre: Platzvergabe und Belegnummer kommen aus dem frischen Stand
   const out = await emit('sale', S => {
     if(S.zClosed || S.drawers[d.drawer].closed) return {abort:'closed'};
@@ -2387,7 +2549,8 @@ async function doFinalize(pay, given){
   }
   if(!out.ok){ render(); return; } // nicht gespeichert: Bon bleibt stehen, nichts ist gebucht
   const data = out.e.data;
-  U.cart = []; resetPause(); U.modal = null; U.bonOpen = false;
+  U.cart = []; U.guest = null; resetPause(); U.modal = null; U.bonOpen = false;
+  if(guest) guestReport(guest.id, 'bezahlt', {receipt:receiptId(dev, data.n), place:pause ? placeLabel(place) : ''});
   render(); // Kasse sofort frei für den nächsten Gast, die Signatur kommt gleich hinterher
   const signed = await signReceipt(out.e);
   let msg = `Beleg ${receiptId(dev, data.n)} gedruckt`;
@@ -2511,7 +2674,7 @@ const A = {
   bonToggle(){ if(U.bonOpen) closeBon(); else { U.bonOpen = true; render(); } },
   bonClose(){ closeBon(); },
   device(){ if(live()){ toast(`Dieses Tablet ist fest als ${kasseName(SY.kasse)} gekoppelt.`); return; } U.modal = {type:'device'}; render(); },
-  setDev(v){ if(live()) return; U.dev = v; U.cart = []; resetPause(); U.cat = 'fav'; U.pfilter = null; U.modal = null; try { localStorage.setItem(DEVKEY, v); } catch(e){} render(); },
+  setDev(v){ if(live()) return; releaseGuest(); GUEST.seen = null; U.dev = v; U.cart = []; resetPause(); U.cat = 'fav'; U.pfilter = null; U.modal = null; try { localStorage.setItem(DEVKEY, v); } catch(e){} refreshGuests(); render(); },
   lock(){
     // Ohne Personal auf dem Server käme danach niemand mehr hinein
     if(live() && !STAFF.list.length){ toast('Erst Personal auf dem Server anlegen, sonst kommt nach dem Abmelden niemand mehr hinein.', 'warn'); return; }
@@ -2553,8 +2716,11 @@ const A = {
   info(v){ U.modal = {type:'info', pid:v}; render(); },
   infoAdd(v){ U.modal = null; A.add(v); },
   inc(v){ const c = U.cart.find(x => x.key === v); if(c){ c.qty++; U.popKey = c.pid; } render(); },
-  dec(v){ const c = U.cart.find(x => x.key === v); if(c){ c.qty--; if(c.qty <= 0) U.cart = U.cart.filter(x => x !== c); } render(); },
+  dec(v){ const c = U.cart.find(x => x.key === v); if(c){ c.qty--; if(c.qty <= 0) U.cart = U.cart.filter(x => x !== c); }
+    if(U.guest && !U.cart.length){ releaseGuest(); resetPause(); } // leerer Bon: die Bestellung geht zurück in die Liste
+    render(); },
   clearCart(){
+    if(U.guest) return A.guestBack();
     if(!U.cart.length && !U.pauseOn) return;
     const before = {cart: U.cart.map(c => ({...c})), mode: U.mode, pauseOn: U.pauseOn, place: U.place, placeName: U.placeName};
     U.cart = []; resetPause(); render();
@@ -2580,6 +2746,7 @@ const A = {
     render();
   },
   pauseCancel(){
+    if(U.guest) return A.guestBack();
     const before = {cart: U.cart.map(c => ({...c})), mode: U.mode, place: U.place, placeName: U.placeName};
     const had = U.cart.length !== U.cart.filter(c => c.when !== 'pause').length || U.place;
     U.cart = U.cart.filter(c => c.when !== 'pause'); resetPause(); render();
@@ -2637,7 +2804,59 @@ const A = {
   },
   toastMsg(v){ toast(v, 'ok'); },
   font(v){ applyFont(v); render(); },
-  toggleKaffee(){ return act('setting', S => ({k:'kaffeeOpen', v:!S.ev.kaffeeOpen})); },
+  async toggleKaffee(){ await act('setting', S => ({k:'kaffeeOpen', v:!S.ev.kaffeeOpen})); guestSync(); },
+  async guestTake(v){
+    const o = GUEST.orders.find(x => x.id === v);
+    if(!o || GUEST.busy) return;
+    if(S.zClosed || S.drawers[DEV[U.dev].drawer].closed){ toast('Diese Kasse ist bereits abgeschlossen.', 'warn'); return; }
+    if(U.cart.length){ toast('Auf dem Bon liegt noch etwas. Bitte erst kassieren oder leeren.', 'warn'); return; }
+    const gone = o.lines.filter(l => { const p = PM[l.pid]; return !p || p.active === false || (l.variant && !(p.variants || []).includes(l.variant)); });
+    if(gone.length){ toast(`Nicht mehr im Verkauf: ${gone.map(l => l.name).join(', ')}. Bitte mit dem Gast klären.`, 'warn'); return; }
+    GUEST.busy = true; render();
+    try {
+      // Eigene, schon übernommene Bestellung (z. B. nach einem Neustart): einfach weiter kassieren
+      if(o.status !== 'angenommen') await guestUpdate(o.id, 'angenommen');
+      GUEST.orders = GUEST.orders.map(x => x.id === o.id ? {...x, status:'angenommen', kasse:U.dev} : x);
+      U.guest = {id:o.id, code:o.code, name:o.name};
+      GO.cartFrom(o).forEach(l => addCart(l.pid, l.variant, 'pause', l.qty));
+      U.popKey = null; U.pauseOn = true; U.mode = 'pause'; U.place = null; U.placeName = o.name.slice(0, 24); U.view = 'kasse'; U.bonOpen = true;
+      const now = cartTotal();
+      if(now !== o.total) toast(`Preis geändert: auf dem Handy standen ${EUR(o.total)}, jetzt ${EUR(now)}.`, 'warn');
+    } catch(e){
+      toast(e.code === '40001' ? 'Eine andere Kasse hat diese Bestellung schon übernommen.' : `Nicht übernommen: ${e.message}`, 'warn');
+      try { await refreshGuests(); } catch(x){}
+    }
+    GUEST.busy = false; render();
+  },
+  guestBack(){
+    if(!U.guest) return;
+    const code = U.guest.code;
+    U.cart = []; resetPause(); releaseGuest(); U.bonOpen = false; render();
+    toast(`Bestellung ${code} liegt wieder bei „Gäste“`);
+  },
+  guestNoAsk(v){ U.modal = {type:'guestNo', id:v}; render(); },
+  async guestNo(v){
+    const id = U.modal.id; U.modal = null;
+    try { await guestUpdate(id, 'abgelehnt', {reason:v}); GUEST.orders = GUEST.orders.filter(o => o.id !== id); toast('Bestellung abgelehnt'); }
+    catch(e){ toast(`Nicht abgelehnt: ${e.message}`, 'warn'); try { await refreshGuests(); } catch(x){} }
+    render();
+  },
+  async guestToggle(){
+    const open = !GUEST.open;
+    if(open && S.zClosed){ toast('Der Abend ist abgeschlossen. Erst einen neuen Abend beginnen.', 'warn'); return; }
+    try { await guestSetup(open); toast(open ? 'Gäste können jetzt bestellen' : 'Gäste-Bestellung geschlossen', 'ok'); }
+    catch(e){ toast(`Nicht geändert: ${e.message}`, 'warn'); }
+    render();
+  },
+  guestQr(){ U.modal = {type:'guestQr'}; render(); },
+  printPoster(){ A.printPaper(); },
+  guestRotateAsk(){ if(isLeitung()){ U.modal = {type:'guestRotate'}; render(); } },
+  async guestRotate(){
+    if(!isLeitung()) return;
+    U.modal = null;
+    try { await guestSetup(null, true); U.modal = {type:'guestQr'}; } catch(e){ toast(`Nicht geändert: ${e.message}`, 'warn'); }
+    render();
+  },
   kerle(v){ return act('setting', S => { const n = Math.min(16, Math.max(kerleMin(), S.ev.kerleSlots + +v)); return n === S.ev.kerleSlots ? {abort:'gleich'} : {k:'kerleSlots', v:n}; }); },
   moveAsk(v){ const [dk, dir] = v.split('|'); U.modal = {type:'move', dk, dir, typed:'', reason:null}; render(); },
   moveKey(v){ const m = U.modal; if(v === 'back') m.typed = m.typed.slice(0, -1); else if(m.typed.length < 6) m.typed += v; render(); },
@@ -2782,14 +3001,14 @@ const A = {
       return {snap:{ds:C.dayStats(S), diff, at:Date.now()}};
     });
     U.modal = null; render();
-    if(out.ok) toast('Tagesabschluss gebucht · Z-Bon gedruckt', 'ok');
+    if(out.ok){ guestSync(false); toast('Tagesabschluss gebucht · Z-Bon gedruckt', 'ok'); }
     else if(out.reason === 'unsynced') toast('Erst alle Buchungen an den Server senden (Verbindung prüfen).', 'warn');
     else if(!out.err) toast('Tagesabschluss nicht möglich: erst alle Kassen abschließen.', 'warn');
   },
   dayOpenAsk(){ U.modal = {type:'dayOpen'}; render(); },
   async dayOpenDo(){
     const out = await emit('dayOpen', S => S.zClosed ? {} : {abort:'offen'});
-    U.modal = null; U.cart = []; resetPause(); render();
+    releaseGuest(); U.modal = null; U.cart = []; resetPause(); render();
     if(out.ok) toast('Neuer Abend begonnen', 'ok');
   },
   syncBtn(){ U.modal = null; render(); return syncNow(); },
@@ -2827,6 +3046,7 @@ const A = {
       EV = fresh; rebuild();
       if(bc) bc.postMessage({t:'reset'});
     });
+    writeJSON(GO.DEMOKEY, null); writeJSON(GO.DEMOSTATE, null); writeJSON(GASTQKEY, null); U.guest = null; GUEST.seen = null; await refreshGuests();
     U.cart = []; resetPause(); U.modal = null; U.view = 'kasse'; render();
     toast(ok ? 'Demo zurückgesetzt' : 'Zurücksetzen fehlgeschlagen', ok ? '' : 'warn');
   },
@@ -2894,6 +3114,8 @@ setInterval(() => {
 }, 20000);
 
 render();
+window.addEventListener('storage', e => { if(!live() && (e.key === GO.DEMOKEY || e.key === GO.DEMOSTATE)) refreshGuests().then(render); });
+if(!live()) refreshGuests();
 boot();
 if('serviceWorker' in navigator && /^https?:$/.test(location.protocol)){
   navigator.serviceWorker.register('sw.js')

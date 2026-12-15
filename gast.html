@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#150A0E">
+<title>Für die Pause bestellen</title>
+<link rel="icon" href="icons/pinkus-icon.svg">
+<style>
+:root{--bg:#150A0E;--panel:#1F1016;--raise:#2A1820;--raise2:#36212A;--line:#46303A;--fg:#F6EDE1;--muted:#BCA79C;--faint:#86706A;
+  --accent:#D6B16A;--on-accent:#1E1206;--ok:#5DBB8A;--danger:#E8706F;--velvet:#533146;
+  --ui:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--ui);font-size:17px;line-height:1.4;-webkit-text-size-adjust:100%}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
+main{max-width:520px;margin:0 auto;padding:max(18px,env(safe-area-inset-top)) 16px calc(110px + env(safe-area-inset-bottom))}
+h1{font-size:26px;margin:4px 0 2px;letter-spacing:-.01em}
+.lead{color:var(--muted);margin:0 0 18px}
+.biz{color:var(--accent);font-weight:600;font-size:14px;letter-spacing:.06em;text-transform:uppercase}
+.seg{display:flex;background:var(--raise);border-radius:12px;padding:4px;gap:4px;margin:0 0 6px}
+.seg button{flex:1;min-height:46px;border-radius:9px;font-weight:600;color:var(--muted)}
+.seg button.on{background:var(--panel);color:var(--fg);box-shadow:0 0 0 2px var(--accent) inset}
+.hint{color:var(--faint);font-size:14px;margin:0 0 20px}
+h2{font-size:15px;color:var(--muted);font-weight:600;margin:22px 0 8px;text-transform:uppercase;letter-spacing:.05em}
+.item{display:flex;align-items:center;gap:12px;background:var(--panel);border-radius:14px;padding:12px 12px 12px 16px;margin-bottom:8px}
+.item .nm{flex:1;min-width:0}
+.item .nm b{display:block;font-weight:600}
+.item .nm small{color:var(--muted)}
+.item .pr{font-variant-numeric:tabular-nums;color:var(--muted);white-space:nowrap}
+.step{display:flex;align-items:center;gap:4px}
+.step button{width:44px;height:44px;border-radius:12px;background:var(--raise);font-size:22px;font-weight:600;display:grid;place-items:center}
+.step button.plus{background:var(--accent);color:var(--on-accent)}
+.step button:disabled{opacity:.35}
+.step b{min-width:24px;text-align:center;font-variant-numeric:tabular-nums}
+.vars{display:flex;flex-direction:column;gap:6px;margin:-2px 0 10px 16px}
+.vars .item{background:var(--raise);margin:0}
+.bar{position:fixed;left:0;right:0;bottom:0;padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--bg) 30%)}
+.bar .in{max-width:520px;margin:0 auto}
+.cta{width:100%;min-height:58px;border-radius:16px;background:var(--accent);color:var(--on-accent);font-weight:700;font-size:18px;display:flex;justify-content:space-between;align-items:center;padding:0 20px}
+.cta:disabled{background:var(--raise2);color:var(--faint)}
+.cta.center{justify-content:center}
+.ghost{width:100%;min-height:50px;border-radius:14px;background:var(--raise);font-weight:600;margin-top:10px}
+.card{background:var(--panel);border-radius:16px;padding:18px}
+.sum .r{display:flex;justify-content:space-between;gap:10px;padding:4px 0;font-variant-numeric:tabular-nums}
+.sum .t{border-top:1px solid var(--line);margin-top:8px;padding-top:10px;font-weight:700;font-size:19px}
+label{display:block;font-weight:600;margin:20px 0 6px}
+input[type=text]{width:100%;min-height:54px;border-radius:12px;border:0;background:var(--raise);color:var(--fg);font:inherit;font-size:18px;padding:0 14px}
+input[type=text]:focus{outline:2px solid var(--accent)}
+.err{color:var(--danger);margin:12px 0 0}
+.code{font-size:64px;font-weight:800;letter-spacing:.08em;text-align:center;font-variant-numeric:tabular-nums;margin:6px 0 0}
+.codecap{text-align:center;color:var(--muted);margin:0}
+.state{border-radius:14px;padding:14px 16px;margin:18px 0}
+.state b{display:block;font-size:19px}
+.state.wait{background:color-mix(in srgb,var(--accent) 16%,var(--panel))}
+.state.ok{background:color-mix(in srgb,var(--ok) 20%,var(--panel))}
+.state.bad{background:color-mix(in srgb,var(--danger) 20%,var(--panel))}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--accent);margin-right:8px;animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){.dot{animation:none}}
+.demo{background:var(--velvet);border-radius:10px;padding:8px 12px;font-size:14px;margin-bottom:14px}
+.center{text-align:center}
+</style>
+</head>
+<body>
+<main id="app"><p class="lead">Lade die Karte …</p></main>
+<div class="bar" id="bar" hidden></div>
+<script src="js/core.js"></script>
+<script src="js/guest.js"></script>
+<script>
+(function(){
+'use strict';
+/* Gast-Seite: Getränke für die Pause bestellen, an der Theke bezahlen.
+   Link aus dem QR-Code: gast.html#u=<Server>&a=<öffentlicher Schlüssel>&k=<Schlüssel des Abends>  oder  gast.html#demo
+   Die Seite speichert nur die eigene laufende Bestellung (damit sie nach dem Neuladen noch da ist). */
+const C = window.PinkusCore, G = window.PinkusGuest;
+const app = document.getElementById('app'), bar = document.getElementById('bar');
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]));
+const EUR = c => (c / 100).toLocaleString('de-DE', {style:'currency', currency:'EUR'});
+const MINE = 'pinkus-gast-meine';
+
+const params = new URLSearchParams(location.hash.replace(/^#/, ''));
+const demo = params.has('demo');
+const cfg = {url:params.get('u') || '', key:params.get('a') || '', k:params.get('k') || ''};
+const store = demo ? G.demoStore(localStorage) : null;
+const S = {step:'menu', menu:[], biz:'', open:true, kaffee:true, area:null, qty:{}, name:'', err:'', busy:false, order:null};
+try { const n = localStorage.getItem('pinkus-gast-name'); if(n) S.name = n; } catch(e){}
+
+async function rpc(fn, args){
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 12000);
+  try {
+    const res = await fetch(cfg.url.replace(/\/+$/, '') + '/rest/v1/rpc/' + fn, {method:'POST', signal:ctl.signal,
+      headers:{'Content-Type':'application/json', apikey:cfg.key, Authorization:'Bearer ' + cfg.key}, body:JSON.stringify(args)});
+    const body = await res.json().catch(() => null);
+    if(!res.ok) throw new Error((body && body.message) || 'Der Server antwortet nicht (' + res.status + ').');
+    return body;
+  } catch(e){
+    if(e.name === 'AbortError' || e instanceof TypeError) throw new Error('Keine Verbindung. Bitte WLAN oder mobile Daten prüfen.');
+    throw e;
+  } finally { clearTimeout(t); }
+}
+
+// ---------- Laden ----------
+async function load(){
+  try {
+    const mine = JSON.parse(localStorage.getItem(MINE) || 'null');
+    if(mine && mine.id && Date.now() - (mine.at || 0) < 12 * 3600000){ S.order = mine; S.step = 'status'; }
+  } catch(e){}
+  try {
+    if(demo){
+      let list = null;
+      try { const c = JSON.parse(localStorage.getItem('pinkus-karte-demo') || 'null'); if(c && Array.isArray(c.list) && c.list.length) list = c.list; } catch(e){}
+      S.menu = G.menuFrom(list || C.BUILTIN);
+      const st = JSON.parse(localStorage.getItem(G.DEMOSTATE) || '{}'); S.open = st.open !== false; S.kaffee = st.kaffee !== false;
+      try { S.biz = (JSON.parse(localStorage.getItem('pinkus-betrieb-demo') || 'null') || {}).name || ''; } catch(e){}
+    } else {
+      if(!cfg.url || !cfg.key || !cfg.k) throw new Error('Dieser Link ist unvollständig. Bitte den QR-Code noch einmal scannen.');
+      const res = await rpc('pinkus_guest_menu', {p_key:cfg.k});
+      S.menu = G.menuFrom(res.menu); S.open = !!res.open; S.kaffee = res.kaffee !== false; S.biz = res.business || '';
+    }
+  } catch(e){ S.fatal = e.message; }
+  render();
+  if(S.step === 'status') poll();
+}
+
+// ---------- Ansichten ----------
+const lineCount = () => Object.values(S.qty).reduce((a, b) => a + b, 0);
+const lines = () => Object.keys(S.qty).filter(k => S.qty[k] > 0).map(k => { const [pid, variant] = k.split('|'); return {pid, variant:variant || null, qty:S.qty[k]}; });
+function stepper(key, label){
+  const q = S.qty[key] || 0;
+  return `<div class="step"><button data-a="dec" data-v="${esc(key)}" ${q ? '' : 'disabled'} aria-label="${esc(label)} weniger">−</button><b aria-live="polite">${q || ''}</b>
+    <button class="plus" data-a="inc" data-v="${esc(key)}" ${lineCount() >= 30 ? 'disabled' : ''} aria-label="${esc(label)} mehr">+</button></div>`;
+}
+function menuHTML(){
+  const cats = C.CATS.filter(c => c.id !== 'fav');
+  const head = `${demo ? '<div class="demo">Demo: die Bestellung erscheint an der Kasse in diesem Browser.</div>' : ''}
+    ${S.biz ? `<div class="biz">${esc(S.biz)}</div>` : ''}<h1>Für die Pause bestellen</h1>
+    <p class="lead">Jetzt aussuchen, an der Theke bezahlen, in der Pause abholen.</p>`;
+  if(!S.open) return head + '<div class="card"><b>Bestellen ist gerade geschlossen.</b><p style="margin:6px 0 0;color:var(--muted)">Bitte direkt an der Theke bestellen.</p></div>';
+  const areas = G.areasFor(S.kaffee).map(a => `<button class="${S.area === a ? 'on' : ''}" data-a="area" data-v="${a}" aria-pressed="${S.area === a}">${G.AREAS[a]}</button>`).join('');
+  return head + `<div class="seg" role="group" aria-label="Theke">${areas}</div>
+    <p class="hint">${S.area ? `Abholen und bezahlen an der Theke <b>${G.AREAS[S.area]}</b>.` : 'An welcher Theke möchten Sie bezahlen und abholen?'}</p>
+    ${!S.area ? '' : cats.map(c => { const ps = G.menuFor(S.menu, S.area).filter(p => p.cat === c.id); return ps.length ? `<h2>${esc(c.name)}</h2>${ps.map(p => p.variants.length
+      ? `<div class="item"><span class="nm"><b>${esc(p.name)}</b><small>${esc(p.sub || 'Sorte wählen')}</small></span><span class="pr">${EUR(p.price)}</span></div>
+         <div class="vars">${p.variants.map(v => `<div class="item"><span class="nm">${esc(v)}</span>${stepper(p.id + '|' + v, p.name + ' ' + v)}</div>`).join('')}</div>`
+      : `<div class="item"><span class="nm"><b>${esc(p.name)}</b>${p.sub ? `<small>${esc(p.sub)}</small>` : ''}</span><span class="pr">${EUR(p.price)}</span>${stepper(p.id, p.name)}</div>`).join('')}` : ''; }).join('')}`;
+}
+function checkHTML(){
+  const n = G.normalize(lines(), S.menu);
+  return `<h1>Ihre Bestellung</h1><p class="lead">Abholen und bezahlen an der Theke <b>${G.AREAS[S.area]}</b>.</p>
+    <div class="card sum">${n.lines.map(l => `<div class="r"><span>${l.qty} × ${esc(l.name)}</span><span>${EUR(l.qty * l.price)}</span></div>`).join('')}
+      <div class="r t"><span>Summe</span><span>${EUR(n.total)}</span></div></div>
+    <label for="nm">Ihr Name (damit die Theke Sie findet)</label>
+    <input type="text" id="nm" value="${esc(S.name)}" maxlength="${G.MAX_NAME}" autocomplete="given-name" enterkeyhint="send">
+    <p class="hint" style="margin:8px 0 0">Der Name dient nur dazu, Ihre Bestellung zuzuordnen.</p>
+    ${S.err ? `<p class="err" role="alert">${esc(S.err)}</p>` : ''}
+    <button class="ghost" data-a="back">Zurück zur Karte</button>`;
+}
+function statusHTML(){
+  const o = S.order, st = G.statusText(o);
+  return `${S.biz ? `<div class="biz">${esc(S.biz)}</div>` : ''}<h1>Bestellung ${esc(o.name)}</h1>
+    <p class="codecap">Ihr Code</p><p class="code">${esc(o.code)}</p>
+    <div class="state ${st.tone}" role="status"><b>${st.tone === 'wait' ? '<span class="dot" aria-hidden="true"></span>' : ''}${esc(st.title)}</b>${esc(st.text)}</div>
+    <div class="card sum">${(o.lines || []).map(l => `<div class="r"><span>${l.qty} × ${esc(l.name)}</span><span>${EUR(l.qty * l.price)}</span></div>`).join('')}
+      <div class="r t"><span>${o.status === 'bezahlt' ? 'Bezahlt' : 'Zu bezahlen'}</span><span>${EUR(o.total)}</span></div></div>
+    ${o.status === 'bezahlt' || o.status === 'abgelehnt' ? '<button class="ghost" data-a="again">Neue Bestellung</button>' : ''}
+    ${S.err ? `<p class="err">${esc(S.err)}</p>` : ''}`;
+}
+function render(){
+  if(S.fatal){ app.innerHTML = `<h1>Bestellen nicht möglich</h1><p class="lead">${esc(S.fatal)}</p>`; bar.hidden = true; return; }
+  const focus = document.activeElement && document.activeElement.id;
+  app.innerHTML = S.step === 'status' ? statusHTML() : S.step === 'check' ? checkHTML() : menuHTML();
+  const n = lineCount();
+  if(S.step === 'menu' && S.open){
+    const total = G.normalize(lines(), S.menu).total;
+    bar.hidden = false;
+    bar.innerHTML = `<div class="in"><button class="cta" data-a="next" ${n && S.area ? '' : 'disabled'}><span>${!S.area ? 'Bitte Theke wählen' : !n ? 'Getränke auswählen' : `${n} ${n === 1 ? 'Getränk' : 'Getränke'} · Weiter`}</span><span>${n ? EUR(total) : ''}</span></button></div>`;
+  } else if(S.step === 'check'){
+    bar.hidden = false;
+    bar.innerHTML = `<div class="in"><button class="cta center" data-a="send" ${S.busy ? 'disabled' : ''}>${S.busy ? 'Wird gesendet …' : 'Bestellung abschicken'}</button></div>`;
+  } else bar.hidden = true;
+  if(focus === 'nm'){ const el = document.getElementById('nm'); if(el){ el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }
+}
+
+// ---------- Aktionen ----------
+const A = {
+  area(v){
+    S.area = v;
+    // Was die neue Theke nicht verkauft, fällt aus der Auswahl
+    const ok = new Set(G.menuFor(S.menu, v).map(p => p.id));
+    Object.keys(S.qty).forEach(k => { if(!ok.has(k.split('|')[0])) delete S.qty[k]; });
+    render();
+  },
+  inc(v){ S.qty[v] = Math.min(G.MAX_QTY, (S.qty[v] || 0) + 1); render(); },
+  dec(v){ S.qty[v] = Math.max(0, (S.qty[v] || 0) - 1); render(); },
+  next(){ S.step = 'check'; S.err = ''; render(); window.scrollTo(0, 0); },
+  back(){ S.step = 'menu'; S.err = ''; render(); },
+  async send(){
+    if(S.busy) return;
+    S.name = G.cleanName(S.name);
+    if(!S.name){ S.err = 'Bitte einen Namen angeben.'; render(); document.getElementById('nm').focus(); return; }
+    const n = G.normalize(lines(), S.menu);
+    if(n.errors.length){ S.err = n.errors[0]; render(); return; }
+    S.busy = true; S.err = ''; render();
+    try {
+      const o = demo ? store.add(S.name, S.area, lines(), S.menu) : await rpc('pinkus_guest_order', {p_key:cfg.k, p_name:S.name, p_area:S.area, p_lines:lines()});
+      S.order = {...o, at:Date.now()};
+      try { localStorage.setItem(MINE, JSON.stringify(S.order)); localStorage.setItem('pinkus-gast-name', S.name); } catch(e){}
+      S.step = 'status'; S.qty = {};
+      poll();
+    } catch(e){ S.err = e.message; }
+    S.busy = false; render(); window.scrollTo(0, 0);
+  },
+  again(){ try { localStorage.removeItem(MINE); } catch(e){} S.order = null; S.step = 'menu'; S.err = ''; render(); },
+};
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-a]');
+  if(b && !b.disabled && A[b.dataset.a]) A[b.dataset.a](b.dataset.v);
+});
+document.addEventListener('input', e => { if(e.target.id === 'nm') S.name = e.target.value; });
+document.addEventListener('keydown', e => { if(e.key === 'Enter' && e.target.id === 'nm'){ e.preventDefault(); A.send(); } });
+
+// ---------- Stand abfragen ----------
+let timer = null;
+async function check(){
+  const o = S.order; if(!o) return;
+  try {
+    const fresh = demo ? store.get(o.id, o.secret) : await rpc('pinkus_guest_status', {p_id:o.id, p_secret:o.secret});
+    if(fresh){ S.order = {...o, ...fresh, secret:o.secret, at:o.at}; S.err = ''; try { localStorage.setItem(MINE, JSON.stringify(S.order)); } catch(e){} }
+  } catch(e){ S.err = e.message; }
+  if(S.step === 'status') render();
+}
+function poll(){
+  clearInterval(timer);
+  timer = setInterval(() => {
+    if(!S.order || S.order.status === 'bezahlt' || S.order.status === 'abgelehnt'){ clearInterval(timer); return; }
+    if(document.visibilityState === 'visible') check();
+  }, demo ? 1500 : 5000);
+}
+document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'visible' && S.step === 'status') check(); });
+if(demo) window.addEventListener('storage', e => { if(e.key === G.DEMOKEY && S.step === 'status') check(); });
+
+load();
+})();
+</script>
+</body>
+</html>
