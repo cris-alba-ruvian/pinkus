@@ -3,6 +3,7 @@
   "private": true,
   "description": "Pinkus Foyerkasse",
   "scripts": {
-    "test": "node --test tests/*.test.js"
+    "test": "node --test tests/*.test.js",
+    "test:last": "node tests/last/abend.js"
   }
 }

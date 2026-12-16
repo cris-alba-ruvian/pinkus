@@ -795,7 +795,12 @@ const INSTALL = (() => { try { let id = localStorage.getItem('pinkus-installatio
 const bc = 'BroadcastChannel' in window ? new BroadcastChannel('pinkus') : null;
 
 const onSkip = (e, err) => logErr('ereignis', `Ereignis ${e.type} ${e.id} übersprungen: ${err && err.message}`, err && err.stack);
-function rebuild(){ S = reduce(EV, live() ? SY.counters : null, onSkip); lastTs = EV.reduce((m, e) => Math.max(m, e.ts), lastTs); }
+function rebuild(){
+  S = reduce(EV, live() ? SY.counters : null, onSkip);
+  // Nur an eigenen Buchungen und am Beginn des Abends ausrichten: geht die Uhr eines anderen Tablets vor, bleibt die eigene richtig.
+  // Nach dem Koppeln zählt auch der Demo-Abend nicht mehr.
+  lastTs = EV.reduce((m, e) => !live() || e.src === INSTALL || e.type === 'dayOpen' ? Math.max(m, e.ts) : m, 0);
+}
 // Neues aus IndexedDB holen (andere Tabs haben evtl. gebucht). true, wenn sich etwas geändert hat.
 async function refresh(){
   if(memoryOnly || !IDB.db) return false;
@@ -849,7 +854,9 @@ async function boot(){
   // Browser bitten, die Kassendaten nicht bei Speicherknappheit zu löschen (Safari räumt sonst nach 7 Tagen auf)
   try { if(navigator.storage && navigator.storage.persist) persisted = (await navigator.storage.persisted()) || (await navigator.storage.persist()); } catch(e){}
   render();
-  if(live()){ syncNow(); connectRealtime(); }
+  // erst offene Signaturen, dann abgleichen: der Abgleich räumt abgeschlossene Abende weg
+  if(live()){ connectRealtime(); signOpen().catch(() => {}).then(syncNow); }
+  else signOpen().catch(() => {});
 }
 
 /* ================= Sync mit Supabase ================= */
@@ -930,7 +937,7 @@ async function syncNow(){
   SYNC.running = true;
   const before = SYNC.state + pendingCount();
   try {
-    try { await refresh(); } catch(e){}
+    try { await withLock(refresh); } catch(e){}
     // 0) Karte zuerst: Bestellungen anderer Kassen können schon neue Getränke enthalten
     try { await refreshProducts(); } catch(e){ console.warn('Pinkus: Karte nicht abgerufen', e.message); }
     try { await refreshGuests(); } catch(e){ console.warn('Pinkus: Gast-Bestellungen nicht abgerufen', e.message); }
@@ -1162,6 +1169,14 @@ const guestDemo = GO.demoStore(localStorage);
 const guestMenu = () => GO.menuFrom(P);
 function setGuestOrders(list){
   const queued = new Set(readJSON(GASTQKEY, []).map(x => x.id));
+  // Schon kassiert, aber die Meldung „bezahlt“ ging unter (Tablet genau dann ausgefallen): nachholen, nicht noch einmal anbieten
+  list.forEach(o => {
+    const r = queued.has(o.id) ? null : S.receipts.find(x => x.guest === o.id);
+    if(!r) return;
+    const po = r.orderId && S.orders.find(x => x.id === r.orderId);
+    queued.add(o.id);
+    if(r.dev === U.dev) guestReport(o.id, 'bezahlt', {receipt:r.nr, place:po ? placeLabel(po.place) : ''});
+  });
   GUEST.orders = list.filter(o => !queued.has(o.id));
   // Nur wirklich Neues an der eigenen Theke melden, nicht den Bestand beim Start
   const ids = guestMine().filter(o => o.status === 'neu').map(o => o.id);
@@ -1253,9 +1268,15 @@ const withTseLock = fn => (navigator.locks && navigator.locks.request) ? navigat
 // true = signiert, false = Ausfall vermerkt
 async function signReceipt(e){
   if(!e || (e.type !== 'sale' && e.type !== 'storno')) return null;
+  return withTseLock(() => signLocked(e)); // ein Beleg nach dem anderen, auch über mehrere Tabs
+}
+async function signLocked(e){
+  try { await withLock(refresh); } catch(err){}
+  const done = EV.find(x => x.type === 'tse' && x.data.ev === e.id);
+  if(done) return !done.data.failed;
   let t;
   try {
-    t = await withTseLock(() => window.PinkusTSE.withTimeout(TSE_DEV.sign({...C.tseProcess(e.data), start:e.ts}), 4000));
+    t = await window.PinkusTSE.withTimeout(TSE_DEV.sign({...C.tseProcess(e.data), start:e.ts}), 4000);
   } catch(err){
     const reason = String(err && err.message || err).slice(0, 120);
     if(!(err && err.tseDown)) logErr('tse', reason, err && err.stack);
@@ -1266,6 +1287,18 @@ async function signReceipt(e){
   TSEINFO = {...(TSEINFO || {}), serial:t.serial, txNr:t.txNr, sigCounter:t.sigCounter};
   return true;
 }
+// Fiel das Tablet zwischen Buchen und Signieren aus, fehlt die Signatur: nachholen, beim Start, alle 30 s und vor dem
+// Tagesabschluss. Nur Belege dieses Geräts. Was gerade signiert wird, überspringt signLocked.
+let signingOpen = false;
+async function signOpen(){
+  if(signingOpen) return;
+  signingOpen = true;
+  try {
+    const done = new Set(EV.filter(e => e.type === 'tse').map(e => e.data.ev));
+    for(const e of EV.filter(e => (e.type === 'sale' || e.type === 'storno') && e.src === INSTALL && !done.has(e.id))) await signReceipt(e);
+  } finally { signingOpen = false; }
+}
+setInterval(signOpen, 30000);
 const qrSVG = (text, label) => window.PinkusQR.toSVG(window.PinkusQR.encode(text, 'L'), {label, dark:'#1E1B17', light:'#F6F2E9'});
 function ebonLink(r){
   const o = r.orderId && S.orders.find(x => x.id === r.orderId);
@@ -2661,6 +2694,7 @@ async function doFinalize(pay, given, ec){
   // Prüfen und Buchen in derselben Sperre: Platzvergabe und Belegnummer kommen aus dem frischen Stand
   const out = await emit('sale', S => {
     if(ec && S.receipts.some(r => r.ec && r.ec.id === ec.id)) return {abort:'doppelt'};
+    if(guest && S.receipts.some(r => r.guest === guest.id)) return {abort:'doppelt'};
     if(S.zClosed || S.drawers[d.drawer].closed) return {abort:'closed'};
     if(pause && !place) return {abort:'place'};
     if(pause && !isMulti(place) && placeTaken(place)) return {abort:'taken'};
@@ -2669,6 +2703,7 @@ async function doFinalize(pay, given, ec){
     if(pay === 'bar' && !(given >= total)) return {abort:'given'};
     const data = {n:(S.counters[dev] || 1000) + 1, drawer:d.drawer, pay, kind:(pay === 'personal' || pay === 'kuenstler') ? 'special' : 'sale', lines, total};
     if(ec) data.ec = ec.card;
+    if(guest) data.guest = guest.id;
     if(pay === 'bar'){ data.given = given; data.change = given - total; }
     if(pause) data.order = {place, name:placeName, lines: lines.filter(l => l.pause).map(l => ({pid:l.pid, name:l.name, variant:l.variant, qty:l.qty, prep:prepOf(prod(l.pid), place, S.ev)}))};
     return data;
@@ -3143,6 +3178,7 @@ const A = {
     }
   },
   async zDo(v){
+    await signOpen();
     if(v !== 'force' && live() && !pendingCount()){
       const peers = await peerProblems(Object.keys(DEV));
       if(peers && peers.length){ U.modal = {type:'peerWarn', what:'Tagesabschluss', peers, go:'zDo', v:'force'}; render(); return; }
@@ -3155,7 +3191,8 @@ const A = {
       // Summen einfrieren: der Z-Bon bleibt so, wie er gebucht wurde
       const diff = {};
       active.forEach(dk => { const dr = S.drawers[dk]; diff[dk] = dr.counted == null ? null : dr.counted - C.dStats(S, dk).soll; });
-      return {snap:{ds:C.dayStats(S), diff, at:Date.now()}};
+      const seen = {n:{...S.counters}, moves:Object.values(S.drawers).flatMap(dr => dr.moves.map(m => m.ev))};
+      return {snap:{ds:C.dayStats(S), diff, at:Date.now()}, seen};
     });
     U.modal = null; render();
     if(out.ok){ guestSync(false); toast('Tagesabschluss gebucht · Z-Bon gedruckt', 'ok'); }
@@ -3164,7 +3201,7 @@ const A = {
   },
   dayOpenAsk(){ U.modal = {type:'dayOpen'}; render(); },
   async dayOpenDo(){
-    const out = await emit('dayOpen', S => S.zClosed ? {} : {abort:'offen'});
+    const out = await emit('dayOpen', S => S.zClosed ? {ev:{...S.ev}} : {abort:'offen'});
     releaseGuest(); U.modal = null; U.cart = []; resetPause(); render();
     if(out.ok && !live()) Object.keys(DEV).forEach(k => ecTerm(k).cut()); // neuer Abend, neuer Kassenschnitt
     if(out.ok) toast('Neuer Abend begonnen', 'ok');

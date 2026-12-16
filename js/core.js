@@ -180,7 +180,7 @@ function mulberry32(a){ return function(){ a |= 0; a = a + 0x6D2B79F5 | 0; let t
    - Belege sind von Natur aus nur anhängbar, nie änderbar (GoBD-freundlich) */
 const SCHEMA = 3;
 // App-Version: steht im Tab „Abend“ und wird dem Server gemeldet (Support: welches Tablet hat welchen Stand?)
-const APP_VERSION = '2026.12.15b';
+const APP_VERSION = '2026.12.16a';
 // Jede Kasse zählt ihre eigenen Belegnummern. Dadurch gibt es offline keine Kollision zwischen Tablets.
 const DEVCODE = {wn1:'WN1', wn2:'WN2', kerle:'KER', kaffee:'KAF'};
 const receiptId = (dev, n) => DEVCODE[dev] + '-' + n;
@@ -202,17 +202,19 @@ function initialState(){
 const findOrder = (S, id) => S.orders.find(o => o.id === id);
 // Ein Tablet, das offline war, kann Buchungen nachreichen, die erst NACH dem Kassen- oder Tagesabschluss beim
 // Server ankommen. Bezahlt ist bezahlt: sie bleiben erhalten, werden aber markiert und im Tab „Abend“ gemeldet.
-const lateFor = (S, drawer) => S.zClosed ? 'nach Tagesabschluss' : (S.drawers[drawer] && S.drawers[drawer].closed) ? 'nach Kassenabschluss' : null;
+// Ein Tablet kann sogar „Neuer Abend“ verschlafen: dann ist die Buchung älter als der laufende Abend (S.dayStart).
+const lateFor = (S, drawer, ts) => ts < S.dayStart ? 'vom vorigen Abend' : S.zClosed ? 'nach Tagesabschluss' : (S.drawers[drawer] && S.drawers[drawer].closed) ? 'nach Kassenabschluss' : null;
 // Jede Funktion wendet genau ein Ereignis an. Ereignisse sind selbsterklärend (enthalten alle Beträge),
 // damit sie auf jedem Gerät zum gleichen Ergebnis führen, egal wann sie dort ankommen.
 const REDUCE = {
   sale(S, e, d){
     const r = {nr:receiptId(e.dev, d.n), n:d.n, ts:e.ts, evId:e.id, dev:e.dev, drawer:d.drawer, user:e.user, lines:d.lines, total:d.total, pay:d.pay, kind:d.kind};
     if(d.pay === 'bar'){ r.given = d.given; r.change = d.change; }
+    if(d.guest) r.guest = d.guest; // übernommene Gast-Bestellung
     if(d.ec) r.ec = d.ec; // Kartendaten vom EC-Gerät (nur letzte vier Stellen)
     // Gleiche Nummer zweimal (zwei Geräte als dieselbe Kasse angemeldet): nichts verwerfen, sichtbar markieren
     if(S.receipts.some(x => x.nr === r.nr)){ r.nr += '·' + e.id.slice(0, 4); r.conflict = 'Nummer doppelt'; }
-    const late = lateFor(S, d.drawer); if(late){ r.late = late; r.conflict = r.conflict || late; }
+    const late = lateFor(S, d.drawer, e.ts); if(late){ r.late = late; r.conflict = r.conflict || late; }
     if(d.order){
       const o = {id:r.nr, nr:r.nr, place:d.order.place, name:d.order.name, ts:e.ts, dev:e.dev, receiptNr:r.nr,
         lines:d.order.lines.map(l => ({...l, done:false})), served:false};
@@ -230,7 +232,7 @@ const REDUCE = {
     const orig = S.receipts.find(x => x.nr === d.of);
     if(orig && !orig.stornoBy){ orig.stornoBy = r.nr; if(orig.orderId) S.orders = S.orders.filter(o => o.id !== orig.orderId); }
     else r.conflict = 'schon storniert';
-    const late = lateFor(S, d.drawer); if(late){ r.late = late; r.conflict = r.conflict || late; }
+    const late = lateFor(S, d.drawer, e.ts); if(late){ r.late = late; r.conflict = r.conflict || late; }
     S.receipts.push(r);
   },
   // Abhaken setzt einen Zielzustand statt umzuschalten: zwei gleichzeitige Tipps heben sich nicht auf
@@ -246,14 +248,23 @@ const REDUCE = {
     if(d.k === 'kaffeeOpen') S.orders.forEach(o => o.lines.forEach(l => { if(!l.done) l.prep = prepOf(prod(l.pid), o.place, S.ev); }));
   },
   drawerMove(S, e, d){
-    const dr = S.drawers[d.dk], m = {dir:d.dir, amt:d.amt, reason:d.reason, ts:e.ts, user:e.user};
-    const late = lateFor(S, d.dk); if(late) m.late = late; else dr.counted = null; // abgeschlossene Zählung bleibt stehen
+    const dr = S.drawers[d.dk], m = {dir:d.dir, amt:d.amt, reason:d.reason, ts:e.ts, user:e.user, ev:e.id};
+    const late = lateFor(S, d.dk, e.ts); if(late) m.late = late; else dr.counted = null; // abgeschlossene Zählung bleibt stehen
     dr.moves.push(m);
   },
   drawerCount(S, e, d){ S.drawers[d.dk].counted = d.counted; },
   drawerClose(S, e, d){ const dr = S.drawers[d.dk]; if(!dr.closed) dr.closed = e.ts; },
   // Der Z-Bon friert die Summen zum Zeitpunkt des Abschlusses ein (d.snap); Spätankömmlinge ändern ihn nicht mehr
-  zClose(S, e, d){ if(!S.zClosed){ S.zClosed = e.ts; if(d.snap) S.zSnap = d.snap; } },
+  // d.seen: was das abschließende Tablet kannte. Kam unterwegs noch etwas von einem anderen Tablet dazwischen, steht es nicht
+  // im Z-Bon und wird als Nachzügler markiert, obwohl es beim Server vor dem Abschluss liegt.
+  zClose(S, e, d){
+    if(S.zClosed) return;
+    S.zClosed = e.ts; if(d.snap) S.zSnap = d.snap;
+    if(!d.seen) return;
+    const why = 'nach Tagesabschluss';
+    S.receipts.forEach(r => { if(!r.late && r.n > (d.seen.n[r.dev] || 1000)){ r.late = why; r.conflict = r.conflict || why; } });
+    Object.values(S.drawers).forEach(dr => dr.moves.forEach(m => { if(!m.late && !d.seen.moves.includes(m.ev)) m.late = why; }));
+  },
   // „Neuer Abend“: Belege, Bestellungen und Kassetten starten leer; Belegnummern und Einstellungen laufen weiter
   // TSE-Signatur zu einem Beleg (oder Ausfall-Vermerk). Kommt als eigenes Ereignis direkt nach dem Verkauf.
   tse(S, e, d){
@@ -262,8 +273,9 @@ const REDUCE = {
     const t = {...d}; delete t.ev;
     r.tse = t;
   },
-  dayOpen(S, e){
-    const keep = {counters:S.counters, ev:S.ev, dayStart:e.ts};
+  // d.ev: Einstellungen zum Zeitpunkt des Wechsels. Die alten Ereignisse dazu räumt jedes Tablet danach weg.
+  dayOpen(S, e, d){
+    const keep = {counters:S.counters, ev:{...S.ev, ...(d.ev || {})}, dayStart:e.ts};
     Object.keys(S).forEach(k => delete S[k]);
     Object.assign(S, initialState(), keep);
   },

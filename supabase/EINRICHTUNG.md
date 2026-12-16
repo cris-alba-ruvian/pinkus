@@ -190,6 +190,15 @@ Nur für die Leitung: am Tablet unter **Verwaltung → Auswertungen**, im Büro 
   **DSFinV-K (ZIP)** als Vorschau nach dem Aufbau der Finanzverwaltung. Nicht amtlich geprüft: den verbindlichen
   DSFinV-K-Export liefert später die zertifizierte Cloud-TSE.
 
+## Belastungstest
+
+`npm run test:last` spielt mehrere Abende mit vier Kassen und einem Büro-Gerät durch: mit dem echten App-Code, WLAN-Ausfällen,
+Neustarts mitten im Buchen, Stornos und Gast-Bestellungen. Danach rechnet er alles unabhängig nach. Er legt dafür eine eigene
+Datenbank in einem temporären Ordner an und berührt Supabase nicht. Nötig ist ein lokal installiertes PostgreSQL (sonst `PGBIN` auf
+dessen `bin`-Ordner setzen). `SEED=2` ergibt einen anderen Ablauf, `SEK=60` einen längeren. Der Rechner darf dabei nicht in den Standby gehen.
+
+Nicht geprüft werden echte Tablets, Safari und Supabase Realtime. Dafür braucht es den Test vor Ort.
+
 ## Nach einem App-Update
 
 Wenn sich `schema.sql` geändert hat, die Datei einmal komplett im SQL Editor ausführen (wiederholbar,

@@ -31,11 +31,14 @@ const isRevenue = r => r.pay === 'bar' || r.pay === 'karte';
 
 /* Buchungen → Abende. onSkip wie bei reduce. Abende ohne Belege (z. B. nur „Neuer Abend“) entfallen. */
 function splitEvenings(events, onSkip){
-  const segs = [];
+  const segs = [], segOf = new Map();
   let cur = [];
   events.slice().sort(evOrder).forEach(e => {
     if(e.type === 'dayOpen' && cur.length){ segs.push(cur); cur = []; }
-    cur.push(e);
+    // Signatur zum Abend ihres Belegs, auch wenn inzwischen ein neuer Abend begonnen hat
+    const home = e.type === 'tse' && e.data && segOf.get(e.data.ev);
+    if(e.type === 'sale' || e.type === 'storno') segOf.set(e.id, cur);
+    (home || cur).push(e);
   });
   if(cur.length) segs.push(cur);
   return segs.map(seg => evening(reduce(seg, null, onSkip), seg)).filter(Boolean);

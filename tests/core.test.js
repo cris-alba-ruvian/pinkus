@@ -324,3 +324,24 @@ test('E-Bon trägt den Kopf des Betriebs', () => {
   assert.deepEqual(C.ebonDecode(C.ebonEncode(r, {business:C.normBusiness({name:'F', stnr:'214/5678/1234'})})).bz, ['F', 'St.-Nr. 214/5678/1234']);
   assert.equal(o.bf, 'Danke!');
 });
+
+test('Neuer Abend: Einstellungen bleiben, Verkäufe vom Vorabend sind markiert', () => {
+  const sale = (id, n, ts, seq) => ({id, type:'sale', dev:'kerle', user:'A', ts, seq, src:'t', data:{n, drawer:'kerle', pay:'bar', kind:'sale', total:350, given:350, change:0, guest:n === 1002 ? 'g1' : undefined, lines:[]}});
+  const st = C.reduce([
+    {id:'open', type:'dayOpen', dev:'wn1', user:'A', ts:5000, seq:1, src:'t', data:{ev:{start:'19:30', pause:'20:45', kaffeeOpen:false, kerleSlots:12}}},
+    sale('spaet', 1001, 4000, 2), sale('neu', 1002, 6000, 3)]);
+  assert.equal(st.ev.kerleSlots, 12); assert.equal(st.ev.kaffeeOpen, false);
+  assert.equal(st.receipts[0].late, 'vom vorigen Abend');
+  assert.equal(st.receipts[1].late, undefined); assert.equal(st.receipts[1].guest, 'g1');
+  assert.equal(st.late, 1);
+});
+
+test('Tagesabschluss: was dem abschließenden Tablet fehlte, ist markiert', () => {
+  const sale = (id, dev, n, seq) => ({id, type:'sale', dev, user:'A', ts:1000 + seq, seq, src:'t', data:{n, drawer:'kerle', pay:'bar', kind:'sale', total:350, given:350, change:0, lines:[]}});
+  const move = (id, seq) => ({id, type:'drawerMove', dev:'kerle', user:'A', ts:1000 + seq, seq, src:'t', data:{dk:'kerle', dir:'in', amt:100, reason:'x'}});
+  const st = C.reduce([sale('a', 'kerle', 1001, 1), move('m1', 2), sale('b', 'kerle', 1002, 3), move('m2', 4),
+    {id:'z', type:'zClose', dev:'wn1', user:'A', ts:1010, seq:5, src:'t', data:{seen:{n:{kerle:1001}, moves:['m1']}}}]);
+  assert.deepEqual(st.receipts.map(r => r.late), [undefined, 'nach Tagesabschluss']);
+  assert.deepEqual(st.drawers.kerle.moves.map(m => m.late), [undefined, 'nach Tagesabschluss']);
+  assert.equal(st.late, 2);
+});

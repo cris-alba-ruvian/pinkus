@@ -172,6 +172,9 @@ begin
     raise exception 'Unbekannter Ereignistyp oder ungültige Zeit (App aktualisieren?)' using errcode = '22023';
   end if;
 
+  -- Uploads nacheinander speichern. Sonst könnte eine Buchung mit kleinerer Nummer erst sichtbar werden, nachdem ein
+  -- anderes Tablet schon eine größere abgeholt hat: sein Abruf beginnt dann dahinter und übersieht sie für immer.
+  perform pg_advisory_xact_lock(7465871);
   insert into pinkus.events (id, type, dev, usr, ts, src, data, device_id)
   select e ->> 'id', e ->> 'type', e ->> 'dev', e ->> 'user', (e ->> 'ts')::bigint, e ->> 'src',
          coalesce(e -> 'data', '{}'::jsonb), d.id
